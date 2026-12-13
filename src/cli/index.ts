@@ -136,12 +136,13 @@ export const customPages: CustomPageDefinition[] = [];
   console.log('     - durable_objects.bindings: { name: "ANALYTICS_DO", class_name: "SiteTrackerDO" }');
   console.log('     - migrations: [{ tag: "v1", new_sqlite_classes: ["SiteTrackerDO"] }]');
   console.log('     - triggers.crons: ["0 3 * * *"]');
-  console.log(`     - assets.run_worker_first (if using Static Assets): ["${cleanBase}", "${cleanBase}/*"]`);
-  console.log('  2. Set secrets in .dev.vars / Cloudflare Secrets:');
+  console.log(`     - assets.run_worker_first (if using Static Assets): true (for zero-HTML-edit wrap() injection on static HTML) or ["${cleanBase}", "${cleanBase}/*"]`);
+  console.log('  2. Wire your Worker entrypoint with pulseedge.wrap(request, env, ctx, handler), runAnalyticsCron, and export { SiteTrackerDO }.');
+  console.log('  3. Set secrets in .dev.vars / Cloudflare Secrets:');
   console.log('     PULSEEDGE_ADMIN_USER=admin');
   console.log('     PULSEEDGE_ADMIN_PASSWORD=your-strong-password');
   console.log('     PULSEEDGE_JWT_SECRET=your-random-hex-secret');
-  console.log('  3. Apply migrations locally:');
+  console.log('  4. Apply migrations locally:');
   console.log('     npx wrangler d1 migrations apply ANALYTICS_DB --local');
 }
 
