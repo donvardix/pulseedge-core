@@ -1,0 +1,3 @@
+PULSEEDGE_ADMIN_USER=admin
+PULSEEDGE_ADMIN_PASSWORD=playground-secret
+PULSEEDGE_JWT_SECRET=playground-jwt-secret-change-me-32chars

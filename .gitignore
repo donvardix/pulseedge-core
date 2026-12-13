@@ -1,0 +1,8 @@
+node_modules/
+dist/
+src/worker/generated/
+playground/.wrangler/
+playground/.dev.vars
+playground/dist/
+*.tsbuildinfo
+.DS_Store

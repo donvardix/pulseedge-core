@@ -1,0 +1,19 @@
+{
+  "name": "pulseedge-playground",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "db:migrate:local": "wrangler d1 migrations apply ANALYTICS_DB --local",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "pulseedge-core": "file:.."
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260327.0",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.70.0"
+  }
+}

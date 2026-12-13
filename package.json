@@ -1,0 +1,84 @@
+{
+  "name": "pulseedge-core",
+  "version": "0.1.0",
+  "description": "Stack-agnostic, privacy-first web analytics core for Cloudflare Workers, D1, and Durable Objects",
+  "type": "module",
+  "license": "MIT",
+  "main": "./dist/worker/index.js",
+  "types": "./dist/worker/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/worker/index.d.ts",
+      "default": "./dist/worker/index.js"
+    },
+    "./worker": {
+      "types": "./dist/worker/index.d.ts",
+      "default": "./dist/worker/index.js"
+    },
+    "./tracker": {
+      "types": "./dist/tracker/index.d.ts",
+      "default": "./dist/tracker/index.js"
+    },
+    "./shared": {
+      "types": "./dist/shared/index.d.ts",
+      "default": "./dist/shared/index.js"
+    },
+    "./ai": "./ai/AGENT_GUIDE.md"
+  },
+  "bin": {
+    "pulseedge-core": "./dist/cli/index.js"
+  },
+  "files": [
+    "dist/shared",
+    "dist/tracker",
+    "dist/worker",
+    "dist/cli",
+    "drizzle",
+    "ai",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "cloudflare-workers",
+    "analytics",
+    "d1",
+    "durable-objects",
+    "hono",
+    "privacy"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build:tracker": "vite build --config vite.config.tracker.ts && node scripts/build-assets.mjs --tracker",
+    "build:client": "vite build --config vite.config.client.ts && node scripts/build-assets.mjs --client",
+    "build:lib": "node scripts/build-lib.mjs && tsc -p tsconfig.lib.json --emitDeclarationOnly",
+    "build": "npm run build:tracker && npm run build:client && npm run build:lib",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build",
+    "typecheck": "tsc -p tsconfig.lib.json --noEmit && tsc -p tsconfig.client.json --noEmit",
+    "test": "vitest run",
+    "dev:playground": "npm run build && npm --prefix playground run dev"
+  },
+  "dependencies": {
+    "drizzle-orm": "^0.45.1",
+    "hono": "^4.11.0",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260327.0",
+    "@tailwindcss/vite": "^4.2.0",
+    "@types/node": "^22.13.10",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "lucide-react": "^0.577.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-router": "^7.13.0",
+    "tailwindcss": "^4.2.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.0",
+    "vitest": "^4.0.18",
+    "wrangler": "^4.70.0"
+  }
+}

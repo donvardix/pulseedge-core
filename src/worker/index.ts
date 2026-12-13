@@ -1,0 +1,190 @@
+import { Hono, type Context } from 'hono';
+import { createCoreContextMiddleware, type AppEnv } from './auth/middleware';
+import {
+  normalizeOptions,
+  toCustomPageMetas,
+  type CreatePulseEdgeOptions,
+  type PulseEdgeEnv,
+} from './config';
+import { handlePulseEdgeCron } from './cron';
+import { SiteTrackerDO } from './durable/SiteTrackerDO';
+import { CLIENT_ASSETS, CLIENT_ENTRY_CSS, CLIENT_ENTRY_JS } from './generated/client-assets';
+import { TRACKER_ETAG, TRACKER_JS } from './generated/tracker-asset';
+import { renderSpaHtml } from './html';
+import { analyticsRoutes } from './routes/analytics';
+import { authRoutes } from './routes/auth';
+import { collectorRoutes } from './routes/collector';
+import { customRoutes } from './routes/custom';
+import { settingsRoutes } from './routes/settings';
+import { siteRoutes } from './routes/sites';
+
+export { SiteTrackerDO };
+export { handlePulseEdgeCron, runDailyMaintenance, type PulseEdgeCronOptions } from './cron';
+export {
+  trackServerEvent,
+  type ServerEventInput,
+  type TrackServerEventOptions,
+} from './server-events';
+export {
+  areaChart,
+  barChart,
+  buildSessionFilterClauses,
+  calcDeltaPct,
+  dataTable,
+  defineCustomPage,
+  dimensionList,
+  hasActiveFilters,
+  kpiCard,
+  kpiGrid,
+  statStrip,
+  stripPathLocale,
+} from './custom-builders';
+export { createDb, type Database } from './db/client';
+export * as schema from './db/schema';
+export type {
+  CreatePulseEdgeOptions,
+  CustomPageContext,
+  CustomPageDefinition,
+  CustomPageQueryResult,
+  CustomTableQueryParams,
+  CustomWidgetContext,
+  CustomWidgetDefinition,
+  EnrichUserContext,
+  EnrichUserFn,
+  PulseEdgeBindingsConfig,
+  PulseEdgeDefaultSite,
+  PulseEdgeEnv,
+  ResolvedUser,
+  ResolveUserContext,
+  ResolveUserFn,
+  UserTraitValue,
+} from './config';
+
+export interface PulseEdgeInstance {
+  basePath: string;
+  matches: (request: Request | string) => boolean;
+  fetch: (
+    request: Request,
+    env: PulseEdgeEnv,
+    executionCtx?: ExecutionContext,
+  ) => Response | Promise<Response>;
+  cron: (env: PulseEdgeEnv, executionCtx: ExecutionContext) => Promise<void>;
+  app: Hono<AppEnv>;
+}
+
+function buildApiRouter(): Hono<AppEnv> {
+  const api = new Hono<AppEnv>();
+
+  api.get('/health', (c) => {
+    const config = c.get('runtimeConfig');
+    return c.json({
+      ok: true,
+      service: 'pulseedge-core',
+      authMode: config.coreAuthMode,
+      planMode: config.planMode,
+    });
+  });
+
+  api.route('/', collectorRoutes);
+  api.route('/', authRoutes);
+  api.route('/', siteRoutes);
+  api.route('/', analyticsRoutes);
+  api.route('/', settingsRoutes);
+  api.route('/', customRoutes);
+
+  return api;
+}
+
+export function createPulseEdge(userOptions: CreatePulseEdgeOptions = {}): PulseEdgeInstance {
+  const options = normalizeOptions(userOptions);
+  const prefix = options.basePath;
+  const app = new Hono<AppEnv>();
+
+  const attachContext = createCoreContextMiddleware(options);
+  const apiRouter = buildApiRouter();
+
+  // Collector endpoints (zero UI overhead)
+  app.use(`${prefix}/e`, attachContext);
+  app.route(prefix || '/', collectorRoutes);
+
+  // JSON API endpoints (includes backwards-compatible /api/e)
+  app.use(`${prefix}/api/*`, attachContext);
+  app.route(`${prefix}/api`, apiRouter);
+
+  // Tracker script (<2.5 KB gzip)
+  app.get(`${prefix}/pe.js`, (c) => {
+    if (c.req.header('If-None-Match') === TRACKER_ETAG) {
+      return c.body(null, 304);
+    }
+    return c.body(TRACKER_JS, 200, {
+      'Content-Type': 'application/javascript; charset=utf-8',
+      'Cache-Control': 'public, max-age=3600',
+      ETag: TRACKER_ETAG,
+    });
+  });
+
+  // Embedded SPA static assets (immutable cache)
+  app.get(`${prefix}/_assets/:file`, (c) => {
+    const file = c.req.param('file');
+    const asset = CLIENT_ASSETS.get(file);
+    if (!asset) {
+      return c.text('Not Found', 404);
+    }
+    if (c.req.header('If-None-Match') === asset.etag) {
+      return c.body(null, 304);
+    }
+    return c.body(asset.content, 200, {
+      'Content-Type': asset.contentType,
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      ETag: asset.etag,
+    });
+  });
+
+  // Self-contained SPA shell
+  const html = renderSpaHtml({
+    basePath: prefix,
+    entryJs: CLIENT_ENTRY_JS,
+    entryCss: CLIENT_ENTRY_CSS,
+    hasCustomWidgets: options.customStats.length > 0,
+    customPages: toCustomPageMetas(options.customPages),
+  });
+
+  const serveSpa = (c: Context<AppEnv>) => {
+    c.header('Cache-Control', 'no-cache');
+    return c.html(html);
+  };
+
+  if (prefix) {
+    app.get(prefix, serveSpa);
+    app.get(`${prefix}/*`, serveSpa);
+  } else {
+    app.get('*', serveSpa);
+  }
+
+  return {
+    basePath: prefix,
+    matches(requestOrUrl: Request | string): boolean {
+      if (!prefix) {
+        return true;
+      }
+      const rawUrl = typeof requestOrUrl === 'string' ? requestOrUrl : requestOrUrl.url;
+      try {
+        const { pathname } = new URL(rawUrl, 'http://localhost');
+        return pathname === prefix || pathname.startsWith(`${prefix}/`);
+      } catch {
+        return false;
+      }
+    },
+    fetch(request: Request, env: PulseEdgeEnv, executionCtx?: ExecutionContext) {
+      return app.fetch(request, env, executionCtx);
+    },
+    cron(env: PulseEdgeEnv, executionCtx: ExecutionContext) {
+      return handlePulseEdgeCron(env, executionCtx, {
+        bindings: options.bindings,
+        planMode: options.planMode,
+        rawRetentionDays: options.rawRetentionDays,
+      });
+    },
+    app,
+  };
+}
