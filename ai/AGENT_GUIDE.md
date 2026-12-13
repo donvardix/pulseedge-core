@@ -49,11 +49,18 @@ Use `d1` (raw D1 `prepare(...).bind(...).all()`) or `db` (Drizzle) inside custom
 
 ## Script Setup & Built-In Autotrack
 
-Add the tracker script once to the host site HTML `<head>` (adjust `/pulseedge-analytics` if `basePath` is customized):
+**Recommended (Zero-HTML-Edit):** Wrap the host Worker `fetch` handler with `pulseedge.wrap(request, env, ctx, handler)` (or call `pulseedge.inject(response, request)` in middleware). PulseEdge routes `<basePath>/*` requests to `pulseedge.fetch(...)` and uses Cloudflare `HTMLRewriter` to automatically inject `<script defer src="/pulseedge-analytics/pe.js"></script>` before `</head>` on `2xx` `text/html` responses:
+- Skips `HEAD`, non-`2xx` (`3xx`/`4xx`/`5xx`), non-HTML (`application/json`, binary, etc.), `<basePath>` routes, and pages where `pe.js` is already present.
+- Safe on immutable `Headers` (e.g. `caches.default` hits) and preserves `Set-Cookie` and status codes.
+- If the site serves HTML through **Workers Static Assets**, set `assets.run_worker_first: true` (or include HTML routes in `run_worker_first`) so HTML responses pass through the Worker for injection.
+
+**Manual HTML fallback** (when Static Assets serve HTML directly without `run_worker_first`):
 
 ```html
 <script defer src="/pulseedge-analytics/pe.js"></script>
 ```
+
+**Custom site event bridges (`trackerAppend`):** To attach decoupled DOM/cookie triggers without extra `<script>` tags in site templates, pass `trackerAppend?: string` to `createPulseEdge(...)` in `modules/analytics/index.ts`. It is appended to `pe.js` in a single response and folded into the `ETag` hash.
 
 Once loaded, `pe.js` automatically tracks (no manual code needed):
 - **Pageviews & SPA navigation:** initial load plus `history.pushState`, `history.replaceState`, and `popstate`.
@@ -371,6 +378,6 @@ For SPAs without auth cookies (when `resolveUser` is not configured), explicitly
   ```
 - **Remove from site:**
   1. Delete `modules/analytics/`
-  2. Remove the `pulseedge.matches(request)` / `pulseedge.cron(env, ctx)` wiring in your Worker entrypoint
+  2. Remove the `pulseedge.wrap(...)` / `pulseedge.matches(...)` / `pulseedge.cron(env, ctx)` wiring in your Worker entrypoint (and any manual `pe.js` `<script>` tag if used)
   3. Remove `ANALYTICS_DB`, `ANALYTICS_DO`, and `/pulseedge-analytics` `run_worker_first` entries from `wrangler.jsonc`
   4. Run `npm uninstall pulseedge-core`

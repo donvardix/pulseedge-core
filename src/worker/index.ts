@@ -68,8 +68,42 @@ export interface PulseEdgeInstance {
     env: PulseEdgeEnv,
     executionCtx?: ExecutionContext,
   ) => Response | Promise<Response>;
+  inject: (response: Response, request?: Request) => Response;
+  wrap: (
+    request: Request,
+    env: PulseEdgeEnv,
+    executionCtx: ExecutionContext | undefined,
+    handler: () => Response | Promise<Response>,
+  ) => Promise<Response>;
   cron: (env: PulseEdgeEnv, executionCtx: ExecutionContext) => Promise<void>;
   app: Hono<AppEnv>;
+}
+
+const textEncoder = new TextEncoder();
+
+async function computeShortEtag(content: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', textEncoder.encode(content));
+  const bytes = new Uint8Array(digest);
+  let hex = '';
+  for (let i = 0; i < 8; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return `"${hex}"`;
+}
+
+function isTrackerScriptSrc(src: string, trackerPath: string): boolean {
+  const trimmed = src.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (trimmed === trackerPath) {
+    return true;
+  }
+  try {
+    return new URL(trimmed, 'http://localhost').pathname === trackerPath;
+  } catch {
+    return false;
+  }
 }
 
 function buildApiRouter(): Hono<AppEnv> {
@@ -111,15 +145,33 @@ export function createPulseEdge(userOptions: CreatePulseEdgeOptions = {}): Pulse
   app.use(`${prefix}/api/*`, attachContext);
   app.route(`${prefix}/api`, apiRouter);
 
-  // Tracker script (<2.5 KB gzip)
-  app.get(`${prefix}/pe.js`, (c) => {
-    if (c.req.header('If-None-Match') === TRACKER_ETAG) {
-      return c.body(null, 304);
+  // Tracker script (<2.5 KB gzip + optional host trackerAppend)
+  const trackerBody = options.trackerAppend
+    ? `${TRACKER_JS}\n${options.trackerAppend}`
+    : TRACKER_JS;
+  let trackerEtag: string | null = options.trackerAppend ? null : TRACKER_ETAG;
+  const trackerPath = `${prefix}/pe.js`;
+  const trackerTag = `<script defer src="${trackerPath}"></script>`;
+
+  async function getTrackerEtag(): Promise<string> {
+    if (!trackerEtag) {
+      trackerEtag = await computeShortEtag(trackerBody);
     }
-    return c.body(TRACKER_JS, 200, {
+    return trackerEtag;
+  }
+
+  app.get(trackerPath, async (c) => {
+    const etag = await getTrackerEtag();
+    if (c.req.header('If-None-Match') === etag) {
+      return c.body(null, 304, {
+        'Cache-Control': 'public, max-age=3600',
+        ETag: etag,
+      });
+    }
+    return c.body(trackerBody, 200, {
       'Content-Type': 'application/javascript; charset=utf-8',
       'Cache-Control': 'public, max-age=3600',
-      ETag: TRACKER_ETAG,
+      ETag: etag,
     });
   });
 
@@ -161,22 +213,94 @@ export function createPulseEdge(userOptions: CreatePulseEdgeOptions = {}): Pulse
     app.get('*', serveSpa);
   }
 
+  const matches = (requestOrUrl: Request | string): boolean => {
+    if (!prefix) {
+      return true;
+    }
+    const rawUrl = typeof requestOrUrl === 'string' ? requestOrUrl : requestOrUrl.url;
+    try {
+      const { pathname } = new URL(rawUrl, 'http://localhost');
+      return pathname === prefix || pathname.startsWith(`${prefix}/`);
+    } catch {
+      return false;
+    }
+  };
+
+  const inject = (response: Response, request?: Request): Response => {
+    if (request && (request.method.toUpperCase() === 'HEAD' || matches(request))) {
+      return response;
+    }
+    if (
+      response.status < 200 ||
+      response.status >= 300 ||
+      response.status === 204 ||
+      response.status === 205 ||
+      !response.body
+    ) {
+      return response;
+    }
+    const contentType = response.headers.get('Content-Type') ?? '';
+    if (!contentType.toLowerCase().includes('text/html')) {
+      return response;
+    }
+    if (typeof HTMLRewriter === 'undefined') {
+      return response;
+    }
+
+    let hasTrackerScript = false;
+    let injected = false;
+
+    const rewriter = new HTMLRewriter()
+      .on('script[src]', {
+        element(el) {
+          const src = el.getAttribute('src');
+          if (src && isTrackerScriptSrc(src, trackerPath)) {
+            hasTrackerScript = true;
+          }
+        },
+      })
+      .on('head', {
+        element(el) {
+          el.onEndTag((endTag) => {
+            if (!hasTrackerScript && !injected) {
+              injected = true;
+              endTag.before(trackerTag, { html: true });
+            }
+          });
+        },
+      });
+
+    // Clone into a fresh Response with mutable Headers so immutable cache/fetch
+    // responses do not throw and multiple Set-Cookie headers stay intact.
+    const headers = new Headers(response.headers);
+    headers.delete('content-length');
+    const rewritable = new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+
+    return rewriter.transform(rewritable);
+  };
+
   return {
     basePath: prefix,
-    matches(requestOrUrl: Request | string): boolean {
-      if (!prefix) {
-        return true;
-      }
-      const rawUrl = typeof requestOrUrl === 'string' ? requestOrUrl : requestOrUrl.url;
-      try {
-        const { pathname } = new URL(rawUrl, 'http://localhost');
-        return pathname === prefix || pathname.startsWith(`${prefix}/`);
-      } catch {
-        return false;
-      }
-    },
+    matches,
     fetch(request: Request, env: PulseEdgeEnv, executionCtx?: ExecutionContext) {
       return app.fetch(request, env, executionCtx);
+    },
+    inject,
+    async wrap(
+      request: Request,
+      env: PulseEdgeEnv,
+      executionCtx: ExecutionContext | undefined,
+      handler: () => Response | Promise<Response>,
+    ): Promise<Response> {
+      if (matches(request)) {
+        return app.fetch(request, env, executionCtx);
+      }
+      const response = await handler();
+      return inject(response, request);
     },
     cron(env: PulseEdgeEnv, executionCtx: ExecutionContext) {
       return handlePulseEdgeCron(env, executionCtx, {

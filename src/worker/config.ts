@@ -145,6 +145,7 @@ export interface CreatePulseEdgeOptions {
   enrichUser?: EnrichUserFn;
   enrichTtlSec?: number;
   allowClientIdentify?: boolean;
+  trackerAppend?: string;
 }
 
 export interface NormalizedPulseEdgeOptions {
@@ -160,6 +161,7 @@ export interface NormalizedPulseEdgeOptions {
   enrichUser?: EnrichUserFn;
   enrichTtlSec: number;
   allowClientIdentify: boolean;
+  trackerAppend?: string;
 }
 
 export function normalizeBasePath(raw = '/pulseedge-analytics'): string {
@@ -188,6 +190,7 @@ export function normalizeOptions(options: CreatePulseEdgeOptions = {}): Normaliz
     enrichUser: options.enrichUser,
     enrichTtlSec: options.enrichTtlSec ?? 3600,
     allowClientIdentify: options.allowClientIdentify ?? false,
+    trackerAppend: options.trackerAppend?.trim() ? options.trackerAppend : undefined,
   };
 }
 

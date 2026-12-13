@@ -16,6 +16,7 @@ export const pulseedge = createPulseEdge({
     allowLocalhost: true,
   },
   customPages,
+  trackerAppend: '/* playground bridge */\nwindow.__pePlaygroundBridge = true;',
 });
 
 export async function runAnalyticsCron(env: PulseEdgeEnv, ctx: ExecutionContext): Promise<void> {

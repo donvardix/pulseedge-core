@@ -25,12 +25,54 @@ async function readJsonBody<T>(request: Request): Promise<Partial<T>> {
 
 export default {
   async fetch(request: Request, env: HostEnv, ctx: ExecutionContext): Promise<Response> {
-    if (pulseedge.matches(request)) {
-      return pulseedge.fetch(request, env, ctx);
-    }
+    return pulseedge.wrap(request, env, ctx, async () => {
+      const url = new URL(request.url);
+      const { pathname } = url;
 
-    const url = new URL(request.url);
-    const { pathname } = url;
+      if (request.method === 'GET' && pathname === '/redirect-test') {
+        return new Response('Redirecting...', {
+          status: 302,
+          headers: {
+            Location: '/pricing',
+            'Content-Type': 'text/html; charset=utf-8',
+          },
+        });
+      }
+
+      if (request.method === 'GET' && pathname === '/cached-html') {
+        const cache = caches.default;
+        let cached = await cache.match(request);
+        if (!cached) {
+          const fresh = new Response(
+            '<!doctype html><html><head><title>Cached</title></head><body><h1>Cached HTML</h1></body></html>',
+            {
+              status: 200,
+              headers: [
+                ['Content-Type', 'text/html; charset=utf-8'],
+                ['Cache-Control', 'public, max-age=60'],
+                ['X-Playground-Cache', 'seeded'],
+              ],
+            },
+          );
+          await cache.put(request, fresh);
+          cached = (await cache.match(request)) ?? new Response('Cache miss', { status: 500 });
+        }
+        return cached;
+      }
+
+      if (request.method === 'GET' && pathname === '/cookie-html') {
+        return new Response(
+          '<!doctype html><html><head><title>Cookie</title></head><body><h1>Cookie HTML</h1></body></html>',
+          {
+            status: 200,
+            headers: [
+              ['Content-Type', 'text/html; charset=utf-8'],
+              ['Set-Cookie', 'pe_test_a=1; Path=/'],
+              ['Set-Cookie', 'pe_test_b=2; Path=/; HttpOnly'],
+            ],
+          },
+        );
+      }
 
     if (request.method === 'POST' && pathname === '/api/checkout') {
       const body = await readJsonBody<{ plan?: string; amount?: number; billing?: string }>(request);
@@ -139,9 +181,10 @@ export default {
       });
     }
 
-    const route: PageRoute = PAGE_ROUTES.has(pathname as PageRoute) ? (pathname as PageRoute) : '/';
-    return new Response(renderPage(route, pathname + url.search), {
-      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      const route: PageRoute = PAGE_ROUTES.has(pathname as PageRoute) ? (pathname as PageRoute) : '/';
+      return new Response(renderPage(route, pathname + url.search), {
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
     });
   },
 

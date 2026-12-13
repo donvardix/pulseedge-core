@@ -21,11 +21,11 @@ Install `pulseedge-core` (`npm install pulseedge-core`) and configure it for thi
 
 Specifically:
 1. Inspect the project's `wrangler.jsonc` / `wrangler.toml`, Worker entrypoint, framework/Static Assets setup, and root HTML layout.
-2. Run `npx pulseedge-core init` and configure `modules/analytics/index.ts` (`defaultSite`, `basePath`, `planMode`).
-3. Add `ANALYTICS_DB`, `ANALYTICS_DO`, `SiteTrackerDO` SQLite migration, daily cron (`0 3 * * *`), and `assets.run_worker_first` (if Static Assets are used) to the Wrangler config without overwriting existing bindings or migrations.
-4. Wire `SiteTrackerDO` re-export, `pulseedge.matches(request)` / `pulseedge.fetch(request, env, ctx)`, and `runAnalyticsCron(env, ctx)` into the Worker entrypoint (or custom framework Worker wrapper if needed).
-5. Create local `.dev.vars` auth secrets (do not commit), apply local D1 migrations (`npx wrangler d1 migrations apply ANALYTICS_DB --local`), add `<script defer src="/pulseedge-analytics/pe.js"></script>` to the site's root HTML `<head>`, and reference `modules/analytics/AGENTS.md` from the repo's root `AGENTS.md` (or `CLAUDE.md`).
-6. Run typecheck and verify `/pulseedge-analytics/api/health`, `/pulseedge-analytics/pe.js`, and `/pulseedge-analytics/login`.
+2. Run `npx pulseedge-core init` and configure `modules/analytics/index.ts` (`defaultSite`, `basePath`, `planMode`, optional `trackerAppend`).
+3. Add `ANALYTICS_DB`, `ANALYTICS_DO`, `SiteTrackerDO` SQLite migration, daily cron (`0 3 * * *`), and `assets.run_worker_first` (if Static Assets are used — set `true` or include HTML paths for zero-HTML-edit `pulseedge.wrap()` injection, or `["/pulseedge-analytics", "/pulseedge-analytics/*"]` if Static Assets serve HTML directly) to the Wrangler config without overwriting existing bindings or migrations.
+4. Wire `SiteTrackerDO` re-export, `pulseedge.wrap(request, env, ctx, handler)` (recommended zero-HTML-edit option via `HTMLRewriter`), and `runAnalyticsCron(env, ctx)` into the Worker entrypoint.
+5. Create local `.dev.vars` auth secrets (do not commit), apply local D1 migrations (`npx wrangler d1 migrations apply ANALYTICS_DB --local`), and reference `modules/analytics/AGENTS.md` from the repo's root `AGENTS.md` (or `CLAUDE.md`). (Only add `<script defer src="/pulseedge-analytics/pe.js"></script>` manually if Static Assets serve HTML directly without `run_worker_first`.)
+6. Run typecheck and verify `/pulseedge-analytics/api/health`, `/pulseedge-analytics/pe.js`, `/pulseedge-analytics/login`, and `<script defer src="/pulseedge-analytics/pe.js"></script>` injection on an HTML page.
 ```
 
 If you only say *"Install `npm install pulseedge-core` and set up analytics for this site"*, follow the **AI Agent Installation Playbook** below.
@@ -102,7 +102,9 @@ Merge the following into the host Wrangler config **without removing existing bi
     "crons": ["0 3 * * *"]
   },
   "assets": {
-    // REQUIRED if the host uses Workers Static Assets so /pulseedge-analytics/* hits the Worker first
+    // REQUIRED if the host uses Workers Static Assets:
+    // - Use `true` (or include HTML routes) when using `pulseedge.wrap()` for automatic <head> script injection on static HTML
+    // - Or use ["/pulseedge-analytics", "/pulseedge-analytics/*"] if you manually include <script defer src="/pulseedge-analytics/pe.js"> in HTML
     "run_worker_first": ["/pulseedge-analytics", "/pulseedge-analytics/*"]
   }
 }
@@ -110,9 +112,10 @@ Merge the following into the host Wrangler config **without removing existing bi
 
 Notes:
 - **Never share `DB` with `ANALYTICS_DB`** unless you intentionally want analytics tables inside the host database. Keep `ANALYTICS_DB` isolated.
+- If using `pulseedge.wrap(...)` for zero-HTML-edit injection and Workers Static Assets serve your HTML files, set `assets.run_worker_first` to `true` (or include the HTML paths in `run_worker_first`) so HTML responses pass through your Worker and `HTMLRewriter`. If your HTML is SSR-rendered by the Worker (e.g. React Router, Astro SSR, Hono), `["/pulseedge-analytics", "/pulseedge-analytics/*"]` is sufficient.
 - If the host already has `assets.run_worker_first` set to `true`, leave it as `true` (all requests already hit the Worker first). If it is an array of paths, append `"/pulseedge-analytics"` and `"/pulseedge-analytics/*"`. If you changed `basePath`, use your custom prefix instead.
 - If the host uses `database_id` for remote deployments, remind the user (or run if authorized) `npx wrangler d1 create analytics-db` and add `"database_id": "<id>"` before deploying to Cloudflare. Local development (`wrangler dev` / `--local`) works immediately without `database_id`.
-- `pulseedge-core` uses Web Standard APIs only (`crypto.subtle`, `fetch`, etc.) and does not require `nodejs_compat`.
+- `pulseedge-core` uses Web Standard APIs only (`crypto.subtle`, `fetch`, `HTMLRewriter`, etc.) and does not require `nodejs_compat`.
 
 ### Step 4: Configure `modules/analytics/index.ts`
 
@@ -137,6 +140,8 @@ export const pulseedge = createPulseEdge({
     allowLocalhost: true,
   },
   customPages,
+  // Optional: append host-specific DOM/cookie event bridge JS directly into /pe.js
+  // trackerAppend: `...`,
 });
 
 export async function runAnalyticsCron(env: PulseEdgeEnv, ctx: ExecutionContext): Promise<void> {
@@ -151,10 +156,11 @@ export async function runAnalyticsCron(env: PulseEdgeEnv, ctx: ExecutionContext)
 In the Worker `main` file referenced by Wrangler:
 
 1. **Re-export `SiteTrackerDO`** at module top level (required by Cloudflare Durable Objects).
-2. **Route matching requests** (`pulseedge.matches(request)`) **before** host auth middleware, i18n redirects, or catch-all SPA/framework handlers.
+2. **Use `pulseedge.wrap(request, env, ctx, handler)`** (recommended, zero-HTML-edit) — it intercepts `pulseedge.matches(request)` routes before host middleware and automatically injects `<script defer src="/pulseedge-analytics/pe.js"></script>` before `</head>` on `2xx` `text/html` responses via `HTMLRewriter` (skipping `HEAD`, redirects, errors, JSON/binary responses, `basePath` routes, and pages that already include `pe.js`).
+   - Alternatively, use `pulseedge.matches(request)` + `pulseedge.fetch(request, env, ctx)` (with optional `pulseedge.inject(response, request)`).
 3. **Call `runAnalyticsCron(env, ctx)`** in `scheduled` (or create `scheduled` if the host doesn't have one).
 
-#### Example A: Plain Cloudflare Worker (`src/index.ts`)
+#### Example A: Plain Cloudflare Worker (`src/index.ts`) — Zero-HTML-Edit `wrap()`
 
 ```ts
 import { pulseedge, runAnalyticsCron, SiteTrackerDO } from '../modules/analytics';
@@ -168,12 +174,12 @@ interface HostEnv extends PulseEdgeEnv {
 
 export default {
   async fetch(request: Request, env: HostEnv, ctx: ExecutionContext): Promise<Response> {
-    if (pulseedge.matches(request)) {
-      return pulseedge.fetch(request, env, ctx);
-    }
-
-    // ...existing host routing / framework handler...
-    return new Response('OK');
+    return pulseedge.wrap(request, env, ctx, async () => {
+      // ...existing host routing / framework handler...
+      return new Response('<!doctype html><html><head></head><body>OK</body></html>', {
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    });
   },
 
   async scheduled(controller: ScheduledController, env: HostEnv, ctx: ExecutionContext): Promise<void> {
@@ -196,6 +202,10 @@ const app = new Hono<{ Bindings: PulseEdgeEnv }>();
 
 app.all('/pulseedge-analytics', (c) => pulseedge.fetch(c.req.raw, c.env, c.executionCtx));
 app.all('/pulseedge-analytics/*', (c) => pulseedge.fetch(c.req.raw, c.env, c.executionCtx));
+app.use('*', async (c, next) => {
+  await next();
+  c.res = pulseedge.inject(c.res, c.req.raw);
+});
 
 // ...host routes...
 
@@ -244,15 +254,13 @@ For production deployment (once remote `ANALYTICS_DB` is created and `database_i
 npx wrangler d1 migrations apply ANALYTICS_DB --remote
 ```
 
-### Step 8: Add the Client Tracker Script
+### Step 8: Client Tracker Script (Automatic via `wrap()` / `inject()`, or Manual Fallback)
 
-Insert into the host site's root HTML `<head>` (adjust `/pulseedge-analytics` if you customized `basePath`):
+If you wired `pulseedge.wrap(...)` (or `pulseedge.inject(response, request)`) in Step 5, `<script defer src="/pulseedge-analytics/pe.js"></script>` is automatically injected before `</head>` on `2xx` `text/html` responses — **no edits to your site's HTML layouts are needed**.
 
-```html
-<script defer src="/pulseedge-analytics/pe.js"></script>
-```
+*(Note: If your site serves static HTML via Workers Static Assets without `run_worker_first` covering HTML routes, add `<script defer src="/pulseedge-analytics/pe.js"></script>` to your root HTML `<head>` manually instead.)*
 
-Once loaded, `pe.js` automatically tracks pageviews, SPA navigation (`pushState`, `replaceState`, `popstate`), engagement heartbeats, and link clicks (`outbound_click`, `messenger_click`, `file_download`, `contact_click`).
+Once loaded, `pe.js` automatically tracks pageviews, SPA navigation (`pushState`, `replaceState`, `popstate`), engagement heartbeats, and link clicks (`outbound_click`, `messenger_click`, `file_download`, `contact_click`). If you need site-specific DOM or cookie triggers, pass `trackerAppend` in `createPulseEdge(...)` so they ship inside the same cached `/pe.js` bundle without extra `<script>` tags.
 
 ### Step 9: Register `modules/analytics/AGENTS.md` in Root Agent Docs
 

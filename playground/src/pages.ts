@@ -1595,7 +1595,6 @@ export function renderPage(route: PageRoute, requestPath?: string): string {
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>${meta.title}</title>
     <meta name="description" content="${meta.description}" />
-    <script defer src="/pulseedge-analytics/pe.js"></script>
     <style>${STYLES}</style>
   </head>
   <body>
