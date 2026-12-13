@@ -59,7 +59,7 @@
     "build:client": "vite build --config vite.config.client.ts && node scripts/build-assets.mjs --client",
     "build:lib": "node scripts/build-lib.mjs && tsc -p tsconfig.lib.json --emitDeclarationOnly",
     "build": "npm run build:tracker && npm run build:client && npm run build:lib",
-    "prepublishOnly": "npm run typecheck && npm test && npm run build",
+    "prepublishOnly": "npm run build && npm run typecheck && npm test",
     "typecheck": "tsc -p tsconfig.lib.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "test": "vitest run",
     "dev:playground": "npm run build && npm --prefix playground run dev"

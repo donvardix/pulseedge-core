@@ -29,8 +29,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run typecheck and tests
-        run: npm run typecheck && npm test
+      - name: Generate embedded assets, typecheck, and run tests
+        run: npm run build:tracker && npm run build:client && npm run typecheck && npm test
 
       - name: Check if version is already published
         id: check
