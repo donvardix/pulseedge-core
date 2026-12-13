@@ -4,6 +4,11 @@
   "description": "Stack-agnostic, privacy-first web analytics core for Cloudflare Workers, D1, and Durable Objects",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/donvardix/pulseedge-core.git"
+  },
+  "homepage": "https://github.com/donvardix/pulseedge-core#readme",
   "main": "./dist/worker/index.js",
   "types": "./dist/worker/index.d.ts",
   "exports": {
