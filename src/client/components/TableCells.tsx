@@ -110,7 +110,7 @@ export function VisitorCell({
           {primaryLabel}
         </div>
         <div
-          className="max-w-[220px] truncate font-mono text-[12px] text-zinc-500"
+          className="max-w-[136px] truncate font-mono text-[12px] text-zinc-500"
           title={displayId}
         >
           {displayId}
@@ -160,7 +160,7 @@ export function SourceCell({ source }: { source?: string }) {
   return (
     <div className="flex items-center gap-2 text-zinc-200" title={label}>
       <SourceIcon source={label} />
-      <span className="max-w-[140px] truncate">{label}</span>
+      <span className="max-w-[116px] truncate">{label}</span>
     </div>
   );
 }
@@ -220,7 +220,7 @@ export function LocationCell({ country, city }: { country: string; city: string 
   return (
     <div className="flex items-center gap-2 text-zinc-200">
       <CountryFlag country={country} />
-      <span className="max-w-[130px] truncate" title={city || countryName}>
+      <span className="max-w-[116px] truncate" title={city || countryName}>
         {cityLabel}
       </span>
     </div>

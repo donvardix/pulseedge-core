@@ -141,12 +141,28 @@ export interface PagesResponse {
   hostnames: DimensionRow[];
 }
 
+export type BotCategoryKey =
+  | 'search_crawler'
+  | 'ai_scraper'
+  | 'seo_social'
+  | 'headless_automation'
+  | 'http_client'
+  | 'generic_bot'
+  | 'unidentified';
+
 export interface BotsResponse {
   totalBlocked: number;
+  humanPageviews: number;
   series: Array<{ dateYmd: string; hits: number }>;
-  byReason: Array<{ reason: BotReason; hits: number }>;
-  topUserAgents: Array<{ label: string; reason: BotReason; hits: number }>;
-  topPaths: Array<{ label: string; reason: BotReason; hits: number }>;
+  byReason: Array<{ reason: BotReason; hits: number; sharePct: number }>;
+  byCategory: Array<{ category: BotCategoryKey; hits: number; sharePct: number }>;
+  topBots: Array<{
+    label: string;
+    category: BotCategoryKey;
+    hits: number;
+    sharePct: number;
+    isUnidentified?: boolean;
+  }>;
 }
 
 export interface SessionListItem {
@@ -226,7 +242,7 @@ export interface SessionDetailResponse {
 
 export type UserSortKey = 'lastSeen' | 'firstSeen' | 'sessionsCount' | 'pageviewsCount' | 'eventsCount';
 export type UserSearchField = 'all' | 'name' | 'id' | 'location';
-export type UserTypeFilter = 'all' | 'identified' | 'anonymous';
+export type UserTypeFilter = 'all' | 'identified' | 'anonymous' | 'returning';
 
 export interface UserListItem {
   visitorId: string;

@@ -24,7 +24,6 @@ export interface PulseEdgeEnv {
   PULSEEDGE_ADMIN_PASSWORD?: string;
   PULSEEDGE_JWT_SECRET?: string;
   PE_DEV_AUTOLOGIN?: string;
-  [key: string]: unknown;
 }
 
 export interface PulseEdgeDefaultSite {
@@ -200,7 +199,9 @@ export function resolveD1Database(
 ): D1Database {
   const preferred = bindings?.db ?? 'ANALYTICS_DB';
   const candidate = (
-    preferred === 'ANALYTICS_DB' ? (env.ANALYTICS_DB ?? env.DB) : env[preferred]
+    preferred === 'ANALYTICS_DB'
+      ? (env.ANALYTICS_DB ?? env.DB)
+      : (env as unknown as Record<string, unknown>)[preferred]
   ) as D1Database | undefined;
   if (!candidate) {
     const suffix = preferred === 'ANALYTICS_DB' ? ' (or fallback "DB")' : '';
@@ -217,7 +218,9 @@ export function resolveTrackerDO(
 ): DurableObjectNamespace<SiteTrackerDO> {
   const preferred = bindings?.do ?? 'ANALYTICS_DO';
   const candidate = (
-    preferred === 'ANALYTICS_DO' ? (env.ANALYTICS_DO ?? env.SITE_TRACKER) : env[preferred]
+    preferred === 'ANALYTICS_DO'
+      ? (env.ANALYTICS_DO ?? env.SITE_TRACKER)
+      : (env as unknown as Record<string, unknown>)[preferred]
   ) as DurableObjectNamespace<SiteTrackerDO> | undefined;
   if (!candidate) {
     const suffix = preferred === 'ANALYTICS_DO' ? ' (or fallback "SITE_TRACKER")' : '';

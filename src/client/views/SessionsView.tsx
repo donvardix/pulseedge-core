@@ -379,7 +379,7 @@ export function SessionsView({
           const isSingle = s.pageviews <= 1;
           const tooltip = isSingle ? s.entryPath : `${s.entryPath} → ${s.exitPath}`;
           return (
-            <div className="flex max-w-[300px] items-center gap-1.5" title={tooltip}>
+            <div className="flex max-w-[200px] items-center gap-1.5 xl:max-w-[230px]" title={tooltip}>
               <span className="min-w-0 truncate font-mono text-zinc-200">{s.entryPath}</span>
               {isSingle ? (
                 <span className="shrink-0 rounded bg-pe-input px-1.5 py-0.5 text-[11px] text-zinc-500">

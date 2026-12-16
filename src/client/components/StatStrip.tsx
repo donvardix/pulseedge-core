@@ -21,7 +21,9 @@ export function StatStrip({ items }: { items: StatStripItem[] }) {
           ? 'grid-cols-1 sm:grid-cols-3 sm:divide-x sm:divide-y-0'
           : items.length === 4
             ? 'grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0'
-            : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 lg:divide-x lg:divide-y-0';
+            : items.length === 5
+              ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0'
+              : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 lg:divide-x lg:divide-y-0';
 
   return (
     <div

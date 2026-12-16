@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, exists, gte, inArray, lt, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import {
   getVisitorAlias,
+  type BotCategoryKey,
   type BotsResponse,
   type DimensionRow,
   type EventPageCountItem,
@@ -1022,28 +1023,88 @@ export async function getPagesStats(
   };
 }
 
+const BOT_CATEGORY_BY_LABEL: Record<string, BotCategoryKey> = {
+  Googlebot: 'search_crawler',
+  Bingbot: 'search_crawler',
+  YandexBot: 'search_crawler',
+  Applebot: 'search_crawler',
+  Baiduspider: 'search_crawler',
+  DuckDuckBot: 'search_crawler',
+  GPTBot: 'ai_scraper',
+  'OAI-SearchBot': 'ai_scraper',
+  'ChatGPT-User': 'ai_scraper',
+  ClaudeBot: 'ai_scraper',
+  PerplexityBot: 'ai_scraper',
+  Bytespider: 'ai_scraper',
+  CCBot: 'ai_scraper',
+  MetaBot: 'ai_scraper',
+  AhrefsBot: 'seo_social',
+  SemrushBot: 'seo_social',
+  MJ12bot: 'seo_social',
+  DotBot: 'seo_social',
+  Twitterbot: 'seo_social',
+  LinkedInBot: 'seo_social',
+  TelegramBot: 'seo_social',
+  Slackbot: 'seo_social',
+  Discordbot: 'seo_social',
+  HeadlessChrome: 'headless_automation',
+  Playwright: 'headless_automation',
+  Puppeteer: 'headless_automation',
+  Selenium: 'headless_automation',
+  PhantomJS: 'headless_automation',
+  curl: 'http_client',
+  wget: 'http_client',
+  'Python-HTTP': 'http_client',
+  'Go-http-client': 'http_client',
+  axios: 'http_client',
+  'Node-fetch': 'http_client',
+  Scrapy: 'http_client',
+  GenericBot: 'generic_bot',
+};
+
+function calcSharePct(part: number, total: number): number {
+  if (total <= 0) return 0;
+  return Math.round((part / total) * 1000) / 10;
+}
+
 export async function getBotsStats(
   db: Database,
   siteId: string,
   query: ParsedAnalyticsQuery,
 ): Promise<BotsResponse> {
-  const rows = await db
-    .select()
-    .from(botStatsDaily)
-    .where(
-      and(
-        eq(botStatsDaily.siteId, siteId),
-        gte(botStatsDaily.dateYmd, query.fromYmd),
-        lte(botStatsDaily.dateYmd, query.toYmd),
+  const [rows, humanRows] = await Promise.all([
+    db
+      .select()
+      .from(botStatsDaily)
+      .where(
+        and(
+          eq(botStatsDaily.siteId, siteId),
+          gte(botStatsDaily.dateYmd, query.fromYmd),
+          lte(botStatsDaily.dateYmd, query.toYmd),
+        ),
       ),
-    );
+    db
+      .select({
+        pageviews: sql<number>`COALESCE(SUM(${statsDailyMetrics.pageviews}), 0)`,
+      })
+      .from(statsDailyMetrics)
+      .where(
+        and(
+          eq(statsDailyMetrics.siteId, siteId),
+          gte(statsDailyMetrics.dateYmd, query.fromYmd),
+          lte(statsDailyMetrics.dateYmd, query.toYmd),
+        ),
+      ),
+  ]);
 
+  const humanPageviews = Number(humanRows[0]?.pageviews ?? 0);
   const dayMap = new Map<string, number>();
   const reasonMap = new Map<BotReason, number>();
-  const uaMap = new Map<string, { label: string; reason: BotReason; hits: number }>();
-  const pathMap = new Map<string, { label: string; reason: BotReason; hits: number }>();
+  const categoryMap = new Map<BotCategoryKey, number>();
+  const namedBotsMap = new Map<string, { label: string; category: BotCategoryKey; hits: number }>();
 
   let totalBlocked = 0;
+  let unidentifiedHits = 0;
 
   for (const r of rows) {
     const reason = r.reason as BotReason;
@@ -1052,15 +1113,15 @@ export async function getBotsStats(
       dayMap.set(r.dateYmd, (dayMap.get(r.dateYmd) ?? 0) + r.hitsCount);
       reasonMap.set(reason, (reasonMap.get(reason) ?? 0) + r.hitsCount);
     } else if (r.kind === 'ua') {
-      const k = `${reason}|${r.label}`;
-      const existing = uaMap.get(k) ?? { label: r.label, reason, hits: 0 };
-      existing.hits += r.hitsCount;
-      uaMap.set(k, existing);
-    } else if (r.kind === 'path') {
-      const k = `${reason}|${r.label}`;
-      const existing = pathMap.get(k) ?? { label: r.label, reason, hits: 0 };
-      existing.hits += r.hitsCount;
-      pathMap.set(k, existing);
+      const category = BOT_CATEGORY_BY_LABEL[r.label] ?? 'unidentified';
+      categoryMap.set(category, (categoryMap.get(category) ?? 0) + r.hitsCount);
+      if (category === 'unidentified') {
+        unidentifiedHits += r.hitsCount;
+      } else {
+        const existing = namedBotsMap.get(r.label) ?? { label: r.label, category, hits: 0 };
+        existing.hits += r.hitsCount;
+        namedBotsMap.set(r.label, existing);
+      }
     }
   }
 
@@ -1070,23 +1131,43 @@ export async function getBotsStats(
   }));
 
   const byReason = Array.from(reasonMap.entries())
-    .map(([reason, hits]) => ({ reason, hits }))
+    .map(([reason, hits]) => ({
+      reason,
+      hits,
+      sharePct: calcSharePct(hits, totalBlocked),
+    }))
     .sort((a, b) => b.hits - a.hits);
 
-  const topUserAgents = Array.from(uaMap.values())
-    .sort((a, b) => b.hits - a.hits)
-    .slice(0, 50);
+  const byCategory = Array.from(categoryMap.entries())
+    .map(([category, hits]) => ({
+      category,
+      hits,
+      sharePct: calcSharePct(hits, totalBlocked),
+    }))
+    .sort((a, b) => b.hits - a.hits);
 
-  const topPaths = Array.from(pathMap.values())
-    .sort((a, b) => b.hits - a.hits)
-    .slice(0, 50);
+  const topBotsList: BotsResponse['topBots'] = Array.from(namedBotsMap.values()).map((item) => ({
+    ...item,
+    sharePct: calcSharePct(item.hits, totalBlocked),
+  }));
+  if (unidentifiedHits > 0) {
+    topBotsList.push({
+      label: 'Unidentified',
+      category: 'unidentified',
+      hits: unidentifiedHits,
+      sharePct: calcSharePct(unidentifiedHits, totalBlocked),
+      isUnidentified: true,
+    });
+  }
+  const topBots = topBotsList.sort((a, b) => b.hits - a.hits).slice(0, 8);
 
   return {
     totalBlocked,
+    humanPageviews,
     series,
     byReason,
-    topUserAgents,
-    topPaths,
+    byCategory,
+    topBots,
   };
 }
 
@@ -1479,7 +1560,7 @@ export async function getUsersList(
       )
     : null;
 
-  const [rows, visitorRows, firstSeenRows, prevAggRows, active5mRows] = await Promise.all([
+  const [rows, visitorRows, sessionTotalsRows, prevAggRows, active5mRows] = await Promise.all([
     db
       .select()
       .from(sessions)
@@ -1489,7 +1570,10 @@ export async function getUsersList(
     db
       .select({
         visitorId: sessions.visitorId,
-        firstTs: sql<number>`MIN(${sessions.startedAt})`,
+        currTotal: sql<number>`SUM(CASE WHEN ${sessions.startedAt} <= ${query.toSec} THEN 1 ELSE 0 END)`,
+        prevTotal: hasPrevPeriod
+          ? sql<number>`SUM(CASE WHEN ${sessions.startedAt} <= ${query.prevToSec} THEN 1 ELSE 0 END)`
+          : sql<number>`0`,
       })
       .from(sessions)
       .where(eq(sessions.siteId, siteId))
@@ -1515,10 +1599,16 @@ export async function getUsersList(
     profileMap.set(v.visitorId, v);
   }
 
-  const firstSeenMap = new Map<string, number>();
-  for (const r of firstSeenRows) {
-    firstSeenMap.set(r.visitorId, Number(r.firstTs ?? 0));
+  const sessionTotalsMap = new Map<string, { currTotal: number; prevTotal: number }>();
+  for (const r of sessionTotalsRows) {
+    sessionTotalsMap.set(r.visitorId, {
+      currTotal: Number(r.currTotal ?? 0),
+      prevTotal: Number(r.prevTotal ?? 0),
+    });
   }
+
+  const isReturningInCurr = (visitorId: string, periodSessions: number): boolean =>
+    Math.max(periodSessions, sessionTotalsMap.get(visitorId)?.currTotal ?? 0) >= 2;
 
   const onlineCutoffSec = nowSec - 120;
   const userMap = new Map<string, UserListItem>();
@@ -1566,7 +1656,7 @@ export async function getUsersList(
 
   // Compute summary strip metrics across all matched users in the period
   let currIdentified = 0;
-  let currNew = 0;
+  let currReturning = 0;
   let currTotalSessions = 0;
   let currIdentifiedSessions = 0;
   for (const u of allUsers) {
@@ -1575,33 +1665,33 @@ export async function getUsersList(
       currIdentified += 1;
       currIdentifiedSessions += u.sessionsCount;
     }
-    const overallFirst = firstSeenMap.get(u.visitorId) ?? u.firstSeen;
-    if (overallFirst >= query.fromSec) {
-      currNew += 1;
+    if (isReturningInCurr(u.visitorId, u.sessionsCount)) {
+      currReturning += 1;
     }
   }
   const currUsersCount = allUsers.length;
-  const currReturning = currUsersCount - currNew;
+  const currNew = currUsersCount - currReturning;
   const currSpu = currUsersCount > 0 ? round2(currTotalSessions / currUsersCount) : 0;
   const identifiedSpu =
     currIdentified > 0 ? round2(currIdentifiedSessions / currIdentified) : 0;
 
   let prevUsersCount = 0;
   let prevIdentified = 0;
-  let prevNew = 0;
+  let prevReturning = 0;
   let prevTotalSessions = 0;
   for (const p of prevAggRows) {
     prevUsersCount += 1;
-    prevTotalSessions += Number(p.sessionsCount ?? 0);
+    const periodSessions = Number(p.sessionsCount ?? 0);
+    prevTotalSessions += periodSessions;
     if (profileMap.get(p.visitorId)?.externalId) {
       prevIdentified += 1;
     }
-    const overallFirst = firstSeenMap.get(p.visitorId) ?? 0;
-    if (overallFirst >= query.prevFromSec && overallFirst <= query.prevToSec) {
-      prevNew += 1;
+    const prevTotal = Math.max(periodSessions, sessionTotalsMap.get(p.visitorId)?.prevTotal ?? 0);
+    if (prevTotal >= 2) {
+      prevReturning += 1;
     }
   }
-  const prevReturning = prevUsersCount - prevNew;
+  const prevNew = prevUsersCount - prevReturning;
   const prevSpu = prevUsersCount > 0 ? round2(prevTotalSessions / prevUsersCount) : 0;
 
   const deltaOrNull = (curr: number, prev: number) =>
@@ -1643,6 +1733,8 @@ export async function getUsersList(
     users = users.filter((u) => u.isIdentified);
   } else if (opts.userType === 'anonymous') {
     users = users.filter((u) => !u.isIdentified);
+  } else if (opts.userType === 'returning') {
+    users = users.filter((u) => isReturningInCurr(u.visitorId, u.sessionsCount));
   }
 
   const cleanSearch = opts.search.trim().toLowerCase();

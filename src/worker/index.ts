@@ -203,6 +203,7 @@ export function createPulseEdge(userOptions: CreatePulseEdgeOptions = {}): Pulse
 
   const serveSpa = (c: Context<AppEnv>) => {
     c.header('Cache-Control', 'no-cache');
+    c.header('X-Robots-Tag', 'noindex, nofollow, noarchive');
     return c.html(html);
   };
 

@@ -405,13 +405,13 @@ export function DataTable<T>({
                         key={col.id}
                         scope="col"
                         aria-sort={ariaSort}
-                        className={`p-0 font-medium whitespace-nowrap ${col.headerClassName ?? ''}`}
+                        className={`group/th p-0 font-medium whitespace-nowrap ${col.headerClassName ?? ''}`}
                       >
                         <button
                           type="button"
                           aria-description={t('table.sortable')}
                           onClick={() => handleSort(col)}
-                          className={`flex min-h-9 w-full items-center gap-1 px-4 py-2.5 font-medium transition-colors hover:text-zinc-200 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-pe-emerald ${
+                          className={`flex min-h-9 w-full items-center gap-1 px-2.5 py-2.5 font-medium transition-colors group-first/th:pl-4 group-last/th:pr-4 hover:text-zinc-200 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-pe-emerald ${
                             isRight ? 'justify-end' : 'justify-start'
                           } ${isSorted ? 'text-zinc-200' : 'text-zinc-400'}`}
                         >
@@ -431,7 +431,7 @@ export function DataTable<T>({
                     <th
                       key={col.id}
                       scope="col"
-                      className={`px-4 py-2.5 font-medium whitespace-nowrap ${
+                      className={`px-2.5 py-2.5 font-medium whitespace-nowrap first:pl-4 last:pr-4 ${
                         isRight ? 'text-right' : 'text-left'
                       } ${col.headerClassName ?? ''}`}
                     >
@@ -456,7 +456,7 @@ export function DataTable<T>({
                     {visibleColumns.map((col) => (
                       <td
                         key={col.id}
-                        className={`px-4 py-2.5 whitespace-nowrap ${
+                        className={`px-2.5 py-2.5 whitespace-nowrap first:pl-4 last:pr-4 ${
                           col.align === 'right' ? 'text-right tabular-nums' : 'text-left'
                         } ${col.cellClassName ?? ''}`}
                       >

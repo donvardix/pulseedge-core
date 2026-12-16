@@ -189,7 +189,7 @@ const USER_SORT_KEYS = new Set<UserSortKey>([
   'eventsCount',
 ]);
 const USER_SEARCH_FIELDS = new Set<UserSearchField>(['all', 'name', 'id', 'location']);
-const USER_TYPES = new Set<UserTypeFilter>(['all', 'identified', 'anonymous']);
+const USER_TYPES = new Set<UserTypeFilter>(['all', 'identified', 'anonymous', 'returning']);
 
 export function parseUserQueryOpts(url: URL) {
   const { page, pageSize, search } = parsePagination(url);

@@ -13,7 +13,7 @@ vi.mock('cloudflare:workers', () => ({
 
 import { constantTimeStringEqual } from './auth/crypto';
 import { normalizeBasePath, normalizeOptions, resolveD1Database, resolveTrackerDO } from './config';
-import { getEventProperties, getEventsSummary } from './analytics/queries';
+import { getBotsStats, getEventProperties, getEventsSummary, getUsersList } from './analytics/queries';
 import { parseAnalyticsQuery } from './analytics/range';
 import { createPulseEdge } from './index';
 
@@ -45,6 +45,13 @@ describe('pulseedge-core config & router', () => {
     expect(() =>
       resolveTrackerDO({ SITE_TRACKER: doFallback }, { do: 'CUSTOM_ANALYTICS_DO' }),
     ).toThrow(/CUSTOM_ANALYTICS_DO/);
+
+    const customEnv = {
+      CUSTOM_ANALYTICS_DB: d1Primary,
+      CUSTOM_ANALYTICS_DO: doPrimary,
+    } as unknown as Parameters<typeof resolveD1Database>[0];
+    expect(resolveD1Database(customEnv, { db: 'CUSTOM_ANALYTICS_DB' })).toBe(d1Primary);
+    expect(resolveTrackerDO(customEnv, { do: 'CUSTOM_ANALYTICS_DO' })).toBe(doPrimary);
   });
 
   it('defaults allowClientIdentify to false and exposes pulseedge.cron', () => {
@@ -84,7 +91,9 @@ describe('pulseedge-core config & router', () => {
 
     const spaRes = await pe.fetch(new Request('https://example.com/pulseedge-analytics'), {});
     expect(spaRes.status).toBe(200);
+    expect(spaRes.headers.get('X-Robots-Tag')).toBe('noindex, nofollow, noarchive');
     const html = await spaRes.text();
+    expect(html).toContain('<meta name="robots" content="noindex, nofollow" />');
     expect(html).toContain('"basePath":"/pulseedge-analytics"');
     expect(html).toContain('"hasCustomWidgets":true');
     expect(html).toContain('/pulseedge-analytics/_assets/');
@@ -151,6 +160,180 @@ describe('pulseedge-core config & router', () => {
     expect(propsRes.uniqueSessions).toBe(0);
     expect(propsRes.properties[0]?.key).toBe('plan');
     expect(propsRes.properties[0]?.values[0]).toEqual({ value: 'pro', count: 1 });
+  });
+
+  it('aggregates bot stats by categories and percentages without raw UA noise', async () => {
+    const botRows = [
+      { siteId: 'pe_default', dateYmd: '2026-12-16', kind: 'summary', reason: 'known_bot', label: 'known_bot', hitsCount: 80 },
+      { siteId: 'pe_default', dateYmd: '2026-12-16', kind: 'summary', reason: 'datacenter_asn', label: 'datacenter_asn', hitsCount: 20 },
+      { siteId: 'pe_default', dateYmd: '2026-12-16', kind: 'ua', reason: 'known_bot', label: 'Googlebot', hitsCount: 70 },
+      { siteId: 'pe_default', dateYmd: '2026-12-16', kind: 'ua', reason: 'known_bot', label: 'GPTBot', hitsCount: 10 },
+      { siteId: 'pe_default', dateYmd: '2026-12-16', kind: 'ua', reason: 'datacenter_asn', label: 'Mozilla/5.0 (Linux; Android 6.0.1)', hitsCount: 15 },
+      { siteId: 'pe_default', dateYmd: '2026-12-16', kind: 'ua', reason: 'datacenter_asn', label: 'Mozilla/5.0 (Windows NT 10.0)', hitsCount: 5 },
+      { siteId: 'pe_default', dateYmd: '2026-12-16', kind: 'path', reason: 'known_bot', label: '/game/123', hitsCount: 80 },
+    ];
+
+    const makeMockDb = (rows: unknown[]) => {
+      const builder = {
+        from: () => builder,
+        where: () => builder,
+        then: (resolve: (val: unknown) => void) => resolve(rows),
+      };
+      return builder;
+    };
+
+    let callIdx = 0;
+    const mockDb = {
+      select: () => {
+        callIdx += 1;
+        return makeMockDb(callIdx === 1 ? botRows : [{ pageviews: 300 }]);
+      },
+    } as unknown as Parameters<typeof getBotsStats>[0];
+
+    const query = parseAnalyticsQuery(
+      new URL('https://example.com/api/sites/pe_default/bots?period=7d'),
+      7,
+    );
+    const res = await getBotsStats(mockDb, 'pe_default', query);
+    expect(res.totalBlocked).toBe(100);
+    expect(res.humanPageviews).toBe(300);
+    expect(res.byReason).toEqual([
+      { reason: 'known_bot', hits: 80, sharePct: 80 },
+      { reason: 'datacenter_asn', hits: 20, sharePct: 20 },
+    ]);
+    expect(res.byCategory).toEqual([
+      { category: 'search_crawler', hits: 70, sharePct: 70 },
+      { category: 'unidentified', hits: 20, sharePct: 20 },
+      { category: 'ai_scraper', hits: 10, sharePct: 10 },
+    ]);
+    expect(res.topBots).toEqual([
+      { label: 'Googlebot', category: 'search_crawler', hits: 70, sharePct: 70 },
+      { label: 'Unidentified', category: 'unidentified', hits: 20, sharePct: 20, isUnidentified: true },
+      { label: 'GPTBot', category: 'ai_scraper', hits: 10, sharePct: 10 },
+    ]);
+  });
+
+  it('counts users with 2+ sessions as returning and filters userType=returning', async () => {
+    const query = parseAnalyticsQuery(
+      new URL('https://example.com/api/sites/pe_default/users?period=7d'),
+      7,
+    );
+    const nowSec = query.toSec;
+    const sessionRows = [
+      {
+        id: 's1',
+        siteId: 'pe_default',
+        visitorId: 'v_returning',
+        startedAt: nowSec - 100,
+        endedAt: nowSec - 50,
+        durationSec: 50,
+        entryPath: '/',
+        exitPath: '/',
+        hostname: 'example.com',
+        pageviews: 2,
+        eventsCount: 0,
+        isBounce: 0,
+        referrerDomain: '',
+        channel: 'Direct',
+        utmSource: '',
+        utmMedium: '',
+        utmCampaign: '',
+        country: 'UA',
+        city: 'Kyiv',
+        browser: 'Chrome',
+        os: 'Windows',
+        device: 'desktop',
+      },
+      {
+        id: 's2',
+        siteId: 'pe_default',
+        visitorId: 'v_returning',
+        startedAt: nowSec - 1000,
+        endedAt: nowSec - 900,
+        durationSec: 100,
+        entryPath: '/about',
+        exitPath: '/about',
+        hostname: 'example.com',
+        pageviews: 1,
+        eventsCount: 0,
+        isBounce: 1,
+        referrerDomain: '',
+        channel: 'Direct',
+        utmSource: '',
+        utmMedium: '',
+        utmCampaign: '',
+        country: 'UA',
+        city: 'Kyiv',
+        browser: 'Chrome',
+        os: 'Windows',
+        device: 'desktop',
+      },
+      {
+        id: 's3',
+        siteId: 'pe_default',
+        visitorId: 'v_new',
+        startedAt: nowSec - 200,
+        endedAt: nowSec - 200,
+        durationSec: 0,
+        entryPath: '/',
+        exitPath: '/',
+        hostname: 'example.com',
+        pageviews: 1,
+        eventsCount: 0,
+        isBounce: 1,
+        referrerDomain: '',
+        channel: 'Direct',
+        utmSource: '',
+        utmMedium: '',
+        utmCampaign: '',
+        country: 'US',
+        city: 'NYC',
+        browser: 'Chrome',
+        os: 'macOS',
+        device: 'desktop',
+      },
+    ];
+    const totalsRows = [
+      { visitorId: 'v_returning', currTotal: 2, prevTotal: 0 },
+      { visitorId: 'v_new', currTotal: 1, prevTotal: 0 },
+    ];
+
+    const makeMockDb = (rows: unknown[]) => {
+      const builder = {
+        from: () => builder,
+        where: () => builder,
+        orderBy: () => builder,
+        groupBy: () => builder,
+        then: (resolve: (val: unknown) => void) => resolve(rows),
+      };
+      return builder;
+    };
+
+    let callIdx = 0;
+    const mockDb = {
+      select: () => {
+        callIdx += 1;
+        // 1=sessions, 2=visitors, 3=sessionTotalsRows, 4=prevAggRows, 5=active5mRows
+        if (callIdx === 1) return makeMockDb(sessionRows);
+        if (callIdx === 2) return makeMockDb([]);
+        if (callIdx === 3) return makeMockDb(totalsRows);
+        if (callIdx === 4) return makeMockDb([]);
+        return makeMockDb([{ cnt: 0 }]);
+      },
+    } as unknown as Parameters<typeof getUsersList>[0];
+
+    const res = await getUsersList(mockDb, 'pe_default', query, {
+      search: '',
+      userType: 'returning',
+      page: 1,
+      pageSize: 50,
+    });
+
+    expect(res.summary.users.value).toBe(2);
+    expect(res.summary.newUsers.value).toBe(1);
+    expect(res.summary.returningUsers.value).toBe(1);
+    expect(res.total).toBe(1);
+    expect(res.users.map((u) => u.visitorId)).toEqual(['v_returning']);
   });
 });
 

@@ -28,10 +28,14 @@ import {
   type QueryState,
 } from '../lib/format';
 
-const USER_TYPE_TABS: Array<{ id: UserTypeFilter; labelKey: 'users.type.all' | 'users.type.identified' | 'users.type.anonymous' }> = [
+const USER_TYPE_TABS: Array<{
+  id: UserTypeFilter;
+  labelKey: 'users.type.all' | 'users.type.identified' | 'users.type.anonymous' | 'users.type.returning';
+}> = [
   { id: 'all', labelKey: 'users.type.all' },
   { id: 'identified', labelKey: 'users.type.identified' },
   { id: 'anonymous', labelKey: 'users.type.anonymous' },
+  { id: 'returning', labelKey: 'users.type.returning' },
 ];
 
 export function UsersView({
@@ -200,9 +204,8 @@ export function UsersView({
         icon: <UserPlus className="h-3.5 w-3.5" />,
         value: formatNumber(s.newUsers.value),
         deltaPct: s.newUsers.deltaPct,
-        subtext: t('users.summary.firstVisitIn', {
+        subtext: t('users.summary.singleSession', {
           pct: pct(s.newUsers.value),
-          days: s.retentionDays,
         }),
       },
       {
@@ -211,9 +214,8 @@ export function UsersView({
         icon: <Repeat className="h-3.5 w-3.5" />,
         value: formatNumber(s.returningUsers.value),
         deltaPct: s.returningUsers.deltaPct,
-        subtext: t('users.summary.backWithin', {
+        subtext: t('users.summary.returningSessions', {
           pct: pct(s.returningUsers.value),
-          days: s.retentionDays,
         }),
       },
       {

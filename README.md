@@ -68,6 +68,8 @@ Optional CLI flags:
 - `modules/analytics/drizzle/` — D1 SQL migrations and Drizzle meta
 - `modules/analytics/AGENTS.md` — copied from `ai/AGENT_GUIDE.md` (rules + recipes for events, server tracking, custom pages, user identification)
 
+> **Monorepos (e.g. `apps/web/wrangler.jsonc`):** Wrangler resolves `migrations_dir` relative to the `wrangler.jsonc` file's directory, not the monorepo root. Run `npx pulseedge-core init` from inside the Worker directory (`cd apps/web && npx pulseedge-core init`), or pass `--dir apps/web/modules/analytics` from the root and set `"migrations_dir": "modules/analytics/drizzle"` relative to `wrangler.jsonc`.
+
 ### Step 3: Update `wrangler.jsonc` (or `wrangler.toml`)
 
 Merge the following into the host Wrangler config **without removing existing bindings, crons, or migrations**:
@@ -158,7 +160,7 @@ In the Worker `main` file referenced by Wrangler:
 1. **Re-export `SiteTrackerDO`** at module top level (required by Cloudflare Durable Objects).
 2. **Use `pulseedge.wrap(request, env, ctx, handler)`** (recommended, zero-HTML-edit) — it intercepts `pulseedge.matches(request)` routes before host middleware and automatically injects `<script defer src="/pulseedge-analytics/pe.js"></script>` before `</head>` on `2xx` `text/html` responses via `HTMLRewriter` (skipping `HEAD`, redirects, errors, JSON/binary responses, `basePath` routes, and pages that already include `pe.js`).
    - Alternatively, use `pulseedge.matches(request)` + `pulseedge.fetch(request, env, ctx)` (with optional `pulseedge.inject(response, request)`).
-3. **Call `runAnalyticsCron(env, ctx)`** in `scheduled` (or create `scheduled` if the host doesn't have one).
+3. **Call `runAnalyticsCron(env, ctx)`** in `scheduled` (or create `scheduled` if the host doesn't have one). If the host already has its own cron schedule(s), branch on `controller.cron` so each schedule runs only its own handler.
 
 #### Example A: Plain Cloudflare Worker (`src/index.ts`) — Zero-HTML-Edit `wrap()`
 
@@ -183,8 +185,11 @@ export default {
   },
 
   async scheduled(controller: ScheduledController, env: HostEnv, ctx: ExecutionContext): Promise<void> {
-    await runAnalyticsCron(env, ctx);
-    // ...existing host cron logic if any...
+    if (controller.cron === '0 3 * * *') {
+      await runAnalyticsCron(env, ctx);
+      return;
+    }
+    // ...existing host cron logic for other schedules (remove the `if` guard if `0 3 * * *` is the only cron)...
   },
 };
 ```
@@ -211,8 +216,12 @@ app.use('*', async (c, next) => {
 
 export default {
   fetch: app.fetch,
-  async scheduled(_controller: ScheduledController, env: PulseEdgeEnv, ctx: ExecutionContext) {
-    await runAnalyticsCron(env, ctx);
+  async scheduled(controller: ScheduledController, env: PulseEdgeEnv, ctx: ExecutionContext) {
+    if (controller.cron === '0 3 * * *') {
+      await runAnalyticsCron(env, ctx);
+      return;
+    }
+    // ...existing host cron logic for other schedules...
   },
 };
 ```
