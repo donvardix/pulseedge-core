@@ -10,6 +10,7 @@ import {
 } from '../../shared/types';
 import { generatePublicId } from '../auth/crypto';
 import { requireAdminAuth, type AppEnv } from '../auth/middleware';
+import type { Database } from '../db/client';
 import {
   botStatsDaily,
   events,
@@ -21,6 +22,18 @@ import {
   visitors,
 } from '../db/schema';
 import { normalizeDomain } from './auth';
+
+function buildSiteDataDeleteStatements(db: Database, siteId: string) {
+  return [
+    db.delete(events).where(eq(events.siteId, siteId)),
+    db.delete(sessions).where(eq(sessions.siteId, siteId)),
+    db.delete(statsHourly).where(eq(statsHourly.siteId, siteId)),
+    db.delete(statsDailyMetrics).where(eq(statsDailyMetrics.siteId, siteId)),
+    db.delete(statsDailyDimensions).where(eq(statsDailyDimensions.siteId, siteId)),
+    db.delete(botStatsDaily).where(eq(botStatsDaily.siteId, siteId)),
+    db.delete(visitors).where(eq(visitors.siteId, siteId)),
+  ] as const;
+}
 
 function safeJsonParse<T>(raw: string, fallback: T): T {
   try {
@@ -197,6 +210,14 @@ siteRoutes.patch('/sites/:id', async (c) => {
 siteRoutes.delete('/sites/:id', async (c) => {
   const id = c.req.param('id');
   const db = c.get('db');
+  const options = c.get('options');
+  const defaultSiteId = options.defaultSite ? options.defaultSite.id?.trim() || 'pe_default' : null;
+  if (defaultSiteId && id === defaultSiteId) {
+    return c.json(
+      { error: 'Code-configured default site cannot be deleted; purge its data instead' },
+      400,
+    );
+  }
 
   const [existing] = await db.select({ id: sites.id }).from(sites).where(eq(sites.id, id)).limit(1);
   if (!existing) {
@@ -204,16 +225,23 @@ siteRoutes.delete('/sites/:id', async (c) => {
   }
 
   await db.batch([
-    db.delete(events).where(eq(events.siteId, id)),
-    db.delete(sessions).where(eq(sessions.siteId, id)),
-    db.delete(statsHourly).where(eq(statsHourly.siteId, id)),
-    db.delete(statsDailyMetrics).where(eq(statsDailyMetrics.siteId, id)),
-    db.delete(statsDailyDimensions).where(eq(statsDailyDimensions.siteId, id)),
-    db.delete(botStatsDaily).where(eq(botStatsDaily.siteId, id)),
-    db.delete(visitors).where(eq(visitors.siteId, id)),
+    ...buildSiteDataDeleteStatements(db, id),
     db.delete(sites).where(eq(sites.id, id)),
   ]);
 
+  return c.json({ ok: true });
+});
+
+siteRoutes.post('/sites/:id/purge', async (c) => {
+  const id = c.req.param('id');
+  const db = c.get('db');
+
+  const [existing] = await db.select({ id: sites.id }).from(sites).where(eq(sites.id, id)).limit(1);
+  if (!existing) {
+    return c.json({ error: 'Site not found' }, 404);
+  }
+
+  await db.batch([...buildSiteDataDeleteStatements(db, id)]);
   return c.json({ ok: true });
 });
 

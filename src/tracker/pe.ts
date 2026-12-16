@@ -47,6 +47,7 @@ declare global {
   }
 
   const STORAGE_KEY = '_pe_vid';
+  const IGNORE_KEY = '_pe_ignore';
   const ID_HASH_KEY = '_pe_id_h';
   const DOWNLOAD_EXT_RE = /\.(pdf|zip|rar|dmg|exe|apk|csv|xlsx|docx)$/i;
   const MESSENGER_RE = /^(tg:|viber:|https?:\/\/(t\.me|telegram\.me|wa\.me|api\.whatsapp\.com)\/)/i;
@@ -72,6 +73,9 @@ declare global {
   }
 
   try {
+    if (localStorage.getItem(IGNORE_KEY) === '1') {
+      return;
+    }
     cachedVid = localStorage.getItem(STORAGE_KEY) || undefined;
     if (!cachedVid) {
       cachedVid = genId();

@@ -5,7 +5,36 @@ import { PLAN_DEFAULTS } from '../../shared/types';
 import { normalizeTeamDomain } from '../auth/cf-access';
 import { hashPassword } from '../auth/crypto';
 import { requireAdminAuth, type AppEnv } from '../auth/middleware';
-import { buildSettingUpsert, SETTING_KEYS } from '../db/settings';
+import type { NormalizedPulseEdgeOptions } from '../config';
+import { buildSettingUpsert, SETTING_KEYS, type RuntimeConfig } from '../db/settings';
+
+function buildSettingsResponse(
+  config: Pick<
+    RuntimeConfig,
+    | 'planMode'
+    | 'rawRetentionDays'
+    | 'authMode'
+    | 'cfAccessTeamDomain'
+    | 'cfAccessAud'
+    | 'coreAuthMode'
+    | 'dailySaltUpdatedAt'
+  >,
+  options: NormalizedPulseEdgeOptions,
+): InstanceSettingsResponse {
+  return {
+    planMode: config.planMode,
+    rawRetentionDays: config.rawRetentionDays,
+    authMode: config.authMode,
+    cfAccessTeamDomain: config.cfAccessTeamDomain,
+    cfAccessAud: config.cfAccessAud,
+    coreAuthMode: config.coreAuthMode,
+    basePath: options.basePath || '/',
+    dailySaltUpdatedAt: config.dailySaltUpdatedAt,
+    defaultSiteId: options.defaultSite ? options.defaultSite.id?.trim() || 'pe_default' : null,
+    customPagesCount: options.customPages.length,
+    customWidgetsCount: options.customStats.length,
+  };
+}
 
 const updateSettingsSchema = z.object({
   planMode: z.enum(['free', 'paid']).optional(),
@@ -21,15 +50,7 @@ export const settingsRoutes = new Hono<AppEnv>();
 settingsRoutes.use('/settings', requireAdminAuth);
 
 settingsRoutes.get('/settings', async (c) => {
-  const config = c.get('runtimeConfig');
-  const res: InstanceSettingsResponse = {
-    planMode: config.planMode,
-    rawRetentionDays: config.rawRetentionDays,
-    authMode: config.authMode,
-    cfAccessTeamDomain: config.cfAccessTeamDomain,
-    cfAccessAud: config.cfAccessAud,
-  };
-  return c.json(res);
+  return c.json(buildSettingsResponse(c.get('runtimeConfig'), c.get('options')));
 });
 
 settingsRoutes.patch('/settings', async (c) => {
@@ -97,12 +118,17 @@ settingsRoutes.patch('/settings', async (c) => {
     buildSettingUpsert(db, SETTING_KEYS.CF_ACCESS_AUD, nextAud, nowSec),
   ]);
 
-  const res: InstanceSettingsResponse = {
-    planMode: nextPlan,
-    rawRetentionDays: nextRetention,
-    authMode: nextAuthMode,
-    cfAccessTeamDomain: nextTeamDomain,
-    cfAccessAud: nextAud,
-  };
-  return c.json(res);
+  return c.json(
+    buildSettingsResponse(
+      {
+        ...current,
+        planMode: nextPlan,
+        rawRetentionDays: nextRetention,
+        authMode: nextAuthMode,
+        cfAccessTeamDomain: nextTeamDomain,
+        cfAccessAud: nextAud,
+      },
+      c.get('options'),
+    ),
+  );
 });

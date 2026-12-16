@@ -1,5 +1,5 @@
 import type { BotReason, EventKind } from './tracker';
-import type { AuthMode, PlanMode } from './types';
+import type { AuthMode, CoreAuthMode, PlanMode } from './types';
 
 export type PeriodPreset =
   | '30m'
@@ -412,6 +412,12 @@ export interface InstanceSettingsResponse {
   authMode: AuthMode;
   cfAccessTeamDomain: string;
   cfAccessAud: string;
+  coreAuthMode?: CoreAuthMode;
+  basePath?: string;
+  dailySaltUpdatedAt?: number;
+  defaultSiteId?: string | null;
+  customPagesCount?: number;
+  customWidgetsCount?: number;
 }
 
 export interface PulseResponse {

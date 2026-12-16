@@ -11,11 +11,15 @@ vi.mock('cloudflare:workers', () => ({
   },
 }));
 
+import { Hono } from 'hono';
 import { constantTimeStringEqual } from './auth/crypto';
+import type { AppEnv } from './auth/middleware';
 import { normalizeBasePath, normalizeOptions, resolveD1Database, resolveTrackerDO } from './config';
 import { getBotsStats, getEventProperties, getEventsSummary, getUsersList } from './analytics/queries';
 import { parseAnalyticsQuery } from './analytics/range';
 import { createPulseEdge } from './index';
+import { settingsRoutes } from './routes/settings';
+import { siteRoutes } from './routes/sites';
 
 describe('pulseedge-core config & router', () => {
   it('normalizes basePath consistently', () => {
@@ -636,5 +640,103 @@ describe('pulseedge-core trackerAppend, inject, and wrap', () => {
     );
     expect(apiRes.headers.get('Content-Type')).toContain('application/json');
     expect(await apiRes.json()).toEqual({ pong: true });
+  });
+
+  it('returns diagnostics from GET /settings and protects defaultSite from delete while supporting purge', async () => {
+    const batchCalls: unknown[][] = [];
+    const mockDb = {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [{ id: 'pe_default' }],
+          }),
+        }),
+      }),
+      delete: (table: unknown) => ({
+        where: (cond: unknown) => ({ table, cond }),
+      }),
+      batch: async (stmts: unknown[]) => {
+        batchCalls.push(stmts);
+        return [];
+      },
+    };
+
+    const options = normalizeOptions({
+      basePath: '/pulseedge-analytics',
+      planMode: 'paid',
+      defaultSite: { name: 'SAG', domain: 'steamachievementguide.app' },
+      customPages: [{ id: 'p1', title: 'P1', query: async () => [] }],
+      customStats: [{ id: 'w1', title: 'W1', query: async () => ({ kind: 'kpi', value: 1 }) }],
+    });
+
+    const app = new Hono<AppEnv>();
+    app.use('*', async (c, next) => {
+      c.set('options', options);
+      c.set('db', mockDb as unknown as AppEnv['Variables']['db']);
+      c.set('runtimeConfig', {
+        setupCompleted: true,
+        planMode: 'paid',
+        passwordHash: '',
+        authMode: 'password',
+        jwtSecret: 'test-secret',
+        dailySalt: 'salt',
+        dailySaltUpdatedAt: 1700000000,
+        rawRetentionDays: 90,
+        cfAccessTeamDomain: '',
+        cfAccessAud: '',
+        coreAuthMode: 'env-secret',
+        adminUser: '',
+        adminPassword: 'secret',
+        requiresUsername: false,
+      });
+      await next();
+    });
+    app.route('/', settingsRoutes);
+    app.route('/', siteRoutes);
+
+    const env = { PE_DEV_AUTOLOGIN: '1' };
+
+    const settingsRes = await app.request('http://localhost/settings', {}, env);
+    expect(settingsRes.status).toBe(200);
+    expect(await settingsRes.json()).toEqual({
+      planMode: 'paid',
+      rawRetentionDays: 90,
+      authMode: 'password',
+      cfAccessTeamDomain: '',
+      cfAccessAud: '',
+      coreAuthMode: 'env-secret',
+      basePath: '/pulseedge-analytics',
+      dailySaltUpdatedAt: 1700000000,
+      defaultSiteId: 'pe_default',
+      customPagesCount: 1,
+      customWidgetsCount: 1,
+    });
+
+    const delDefaultRes = await app.request(
+      'http://localhost/sites/pe_default',
+      { method: 'DELETE' },
+      env,
+    );
+    expect(delDefaultRes.status).toBe(400);
+    expect(batchCalls).toHaveLength(0);
+
+    const purgeRes = await app.request(
+      'http://localhost/sites/pe_default/purge',
+      { method: 'POST' },
+      env,
+    );
+    expect(purgeRes.status).toBe(200);
+    expect(await purgeRes.json()).toEqual({ ok: true });
+    expect(batchCalls).toHaveLength(1);
+    expect(batchCalls[0]).toHaveLength(7);
+
+    const delCustomRes = await app.request(
+      'http://localhost/sites/pe_other',
+      { method: 'DELETE' },
+      env,
+    );
+    expect(delCustomRes.status).toBe(200);
+    expect(batchCalls).toHaveLength(2);
+    expect(batchCalls[1]).toHaveLength(8);
   });
 });
