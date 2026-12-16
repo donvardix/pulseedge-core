@@ -18,7 +18,14 @@ export function normalizeHostname(host: string): string {
   return host.trim().toLowerCase().replace(/\.+$/, '');
 }
 
-export function parsePageUrl(rawUrl: string): ParsedPageUrl | null {
+export interface ParsePageUrlOptions {
+  keepQueryParams?: readonly string[];
+}
+
+export function parsePageUrl(
+  rawUrl: string,
+  options?: ParsePageUrlOptions,
+): ParsedPageUrl | null {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -33,6 +40,23 @@ export function parsePageUrl(rawUrl: string): ParsedPageUrl | null {
   let path = parsed.pathname || '/';
   if (path.length > 1 && path.endsWith('/')) {
     path = path.slice(0, -1);
+  }
+
+  const keepParams = options?.keepQueryParams;
+  if (keepParams && keepParams.length > 0 && parsed.search) {
+    const kept = new URLSearchParams();
+    const keys = keepParams.includes('*')
+      ? Array.from(new Set(parsed.searchParams.keys())).sort()
+      : [...new Set(keepParams)].sort();
+    for (const key of keys) {
+      for (const val of parsed.searchParams.getAll(key)) {
+        kept.append(key, val);
+      }
+    }
+    const qs = kept.toString();
+    if (qs) {
+      path = `${path}?${qs}`;
+    }
   }
 
   return {

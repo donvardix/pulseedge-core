@@ -11,6 +11,7 @@ vi.mock('cloudflare:workers', () => ({
   },
 }));
 
+import { runInNewContext } from 'node:vm';
 import { Hono } from 'hono';
 import { constantTimeStringEqual } from './auth/crypto';
 import type { AppEnv } from './auth/middleware';
@@ -474,6 +475,114 @@ describe('pulseedge-core trackerAppend, inject, and wrap', () => {
     const wsPe = createPulseEdge({ trackerAppend: '   \n  ' });
     const wsRes = await wsPe.fetch(new Request('https://example.com/pulseedge-analytics/pe.js'), {});
     expect(wsRes.headers.get('ETag')).toBe(baseEtag);
+  });
+
+  it('deduplicates SPA query changes by default and respects keepQueryParams in pe.js', async () => {
+    const runTrackerScenario = async (
+      keepQueryParams: string[] | undefined,
+      initialUrl: string,
+      steps: Array<{ fn: 'pushState' | 'replaceState' | 'popstate'; url: string }>,
+    ) => {
+      const pe = createPulseEdge({ basePath: '/pulseedge-analytics', keepQueryParams });
+      const res = await pe.fetch(new Request('https://example.com/pulseedge-analytics/pe.js'), {});
+      const script = await res.text();
+
+      const sentUrls: string[] = [];
+      const currentUrl = new URL(initialUrl);
+      const listeners: Record<string, Array<() => void>> = {};
+      const storage = new Map<string, string>();
+      const historyObj = {
+        pushState(_state: unknown, _title: string, url?: string | URL | null) {
+          if (url != null) currentUrl.href = new URL(String(url), currentUrl.href).href;
+        },
+        replaceState(_state: unknown, _title: string, url?: string | URL | null) {
+          if (url != null) currentUrl.href = new URL(String(url), currentUrl.href).href;
+        },
+      };
+      const winObj: Record<string, unknown> = {
+        outerWidth: 1280,
+        outerHeight: 720,
+        location: currentUrl,
+        history: historyObj,
+        setInterval: () => 1,
+        clearInterval: () => undefined,
+        addEventListener: (ev: string, cb: () => void) => {
+          listeners[ev] = listeners[ev] ?? [];
+          listeners[ev].push(cb);
+        },
+      };
+      const docObj = {
+        currentScript: { src: 'https://example.com/pulseedge-analytics/pe.js', getAttribute: () => null },
+        referrer: 'https://google.com/',
+        visibilityState: 'visible',
+        addEventListener: () => undefined,
+      };
+      const fetchMock = (url: string, init?: { body?: string }) => {
+        if (url.endsWith('/e') && init?.body) {
+          const parsed = JSON.parse(init.body) as { t: string; u: string };
+          if (parsed.t === 'pv') sentUrls.push(parsed.u);
+        }
+        return Promise.resolve({ status: 204, json: async () => null });
+      };
+
+      runInNewContext(script, {
+        window: winObj,
+        document: docObj,
+        navigator: { webdriver: false },
+        location: currentUrl,
+        history: historyObj,
+        localStorage: {
+          getItem: (k: string) => storage.get(k) ?? null,
+          setItem: (k: string, v: string) => void storage.set(k, v),
+          removeItem: (k: string) => void storage.delete(k),
+        },
+        sessionStorage: {
+          getItem: (k: string) => storage.get(`ss:${k}`) ?? null,
+          setItem: (k: string, v: string) => void storage.set(`ss:${k}`, v),
+        },
+        fetch: fetchMock,
+        URL,
+        URLSearchParams,
+        crypto,
+      });
+
+      for (const step of steps) {
+        if (step.fn === 'popstate') {
+          currentUrl.href = new URL(step.url, currentUrl.href).href;
+          for (const cb of listeners.popstate ?? []) cb();
+        } else {
+          historyObj[step.fn](null, '', step.url);
+        }
+      }
+      return { sentUrls, script, etag: res.headers.get('ETag') };
+    };
+
+    const defaultRun = await runTrackerScenario(undefined, 'https://example.com/catalog?utm_source=tg', [
+      { fn: 'replaceState', url: '/catalog' },
+      { fn: 'pushState', url: '/catalog?delivery=delivery' },
+      { fn: 'pushState', url: '/catalog/' },
+      { fn: 'pushState', url: '/product/42?ref=1' },
+      { fn: 'popstate', url: '/catalog?delivery=delivery' },
+    ]);
+    expect(defaultRun.sentUrls).toEqual([
+      'https://example.com/catalog?utm_source=tg',
+      'https://example.com/product/42?ref=1',
+      'https://example.com/catalog?delivery=delivery',
+    ]);
+
+    const keepRun = await runTrackerScenario(['promo', 'tab', 'promo'], 'https://example.com/catalog', [
+      { fn: 'pushState', url: '/catalog?delivery=delivery' },
+      { fn: 'pushState', url: '/catalog?delivery=delivery&promo=1' },
+      { fn: 'replaceState', url: '/catalog?promo=1&sort=asc' },
+      { fn: 'pushState', url: '/catalog?promo=2' },
+    ]);
+    expect(keepRun.script).toContain('window.__pe_kq=["promo","tab"];');
+    expect(keepRun.etag).not.toBe(defaultRun.etag);
+    expect(keepRun.sentUrls).toEqual([
+      'https://example.com/catalog',
+      'https://example.com/catalog?delivery=delivery&promo=1',
+      'https://example.com/catalog?promo=2',
+    ]);
   });
 
   it('inject skips non-2xx, non-HTML, HEAD, and matching basePath requests', () => {

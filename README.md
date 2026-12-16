@@ -142,6 +142,8 @@ export const pulseedge = createPulseEdge({
     allowLocalhost: true,
   },
   customPages,
+  // Optional: keep specific low-cardinality query params in SPA dedup & stored paths
+  // keepQueryParams: ['promo'],
   // Optional: append host-specific DOM/cookie event bridge JS directly into /pe.js
   // trackerAppend: `...`,
 });

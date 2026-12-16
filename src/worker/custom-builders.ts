@@ -163,11 +163,15 @@ export function stripPathLocale(rawPath: string, locales?: readonly string[]): s
   if (!trimmed || trimmed === '/') {
     return '/';
   }
-  const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const qIdx = trimmed.indexOf('?');
+  const pathPart = qIdx === -1 ? trimmed : trimmed.slice(0, qIdx);
+  const queryPart = qIdx === -1 ? '' : trimmed.slice(qIdx);
+
+  const normalized = pathPart.startsWith('/') ? pathPart : `/${pathPart}`;
   const slashIdx = normalized.indexOf('/', 1);
   const firstSegment = slashIdx === -1 ? normalized.slice(1) : normalized.slice(1, slashIdx);
   if (!firstSegment) {
-    return '/';
+    return `/${queryPart}`;
   }
 
   const lowerSeg = firstSegment.toLowerCase();
@@ -176,13 +180,13 @@ export function stripPathLocale(rawPath: string, locales?: readonly string[]): s
     : DEFAULT_LOCALE_SEGMENT_RE.test(firstSegment);
 
   if (!isLocale) {
-    return normalized;
+    return `${normalized}${queryPart}`;
   }
   if (slashIdx === -1) {
-    return '/';
+    return `/${queryPart}`;
   }
   const rest = normalized.slice(slashIdx);
-  return rest || '/';
+  return `${rest || '/'}${queryPart}`;
 }
 
 const SESSION_COLUMN_FILTERS: ReadonlyArray<[keyof AnalyticsFilters, string]> = [

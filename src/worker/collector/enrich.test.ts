@@ -32,6 +32,31 @@ describe('collector enrichment', () => {
     });
 
     expect(parsePageUrl('javascript:alert(1)')).toBeNull();
+
+    // keeps only whitelisted query params (sorted canonically) while extracting UTMs
+    expect(
+      parsePageUrl(
+        'https://example.com/catalog/?tab=sale&delivery=delivery&promo=1&utm_source=tg&q=shoes',
+        { keepQueryParams: ['promo', 'tab'] },
+      ),
+    ).toEqual({
+      hostname: 'example.com',
+      path: '/catalog?promo=1&tab=sale',
+      utmSource: 'tg',
+      utmMedium: '',
+      utmCampaign: '',
+    });
+
+    // '*' preserves all query params in sorted canonical order
+    expect(
+      parsePageUrl('https://example.com/search?b=2&a=1', { keepQueryParams: ['*'] }),
+    ).toEqual({
+      hostname: 'example.com',
+      path: '/search?a=1&b=2',
+      utmSource: '',
+      utmMedium: '',
+      utmCampaign: '',
+    });
   });
 
   it('parses browser, OS, and device from User-Agent', () => {

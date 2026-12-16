@@ -145,6 +145,7 @@ export interface CreatePulseEdgeOptions {
   enrichTtlSec?: number;
   allowClientIdentify?: boolean;
   trackerAppend?: string;
+  keepQueryParams?: string[];
 }
 
 export interface NormalizedPulseEdgeOptions {
@@ -161,6 +162,23 @@ export interface NormalizedPulseEdgeOptions {
   enrichTtlSec: number;
   allowClientIdentify: boolean;
   trackerAppend?: string;
+  keepQueryParams: string[];
+}
+
+function normalizeKeepQueryParams(raw?: readonly string[]): string[] {
+  if (!raw || raw.length === 0) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const clean = item.trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out.sort();
 }
 
 export function normalizeBasePath(raw = '/pulseedge-analytics'): string {
@@ -190,6 +208,7 @@ export function normalizeOptions(options: CreatePulseEdgeOptions = {}): Normaliz
     enrichTtlSec: options.enrichTtlSec ?? 3600,
     allowClientIdentify: options.allowClientIdentify ?? false,
     trackerAppend: options.trackerAppend?.trim() ? options.trackerAppend : undefined,
+    keepQueryParams: normalizeKeepQueryParams(options.keepQueryParams),
   };
 }
 

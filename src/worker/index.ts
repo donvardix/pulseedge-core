@@ -145,11 +145,16 @@ export function createPulseEdge(userOptions: CreatePulseEdgeOptions = {}): Pulse
   app.use(`${prefix}/api/*`, attachContext);
   app.route(`${prefix}/api`, apiRouter);
 
-  // Tracker script (<2.5 KB gzip + optional host trackerAppend)
-  const trackerBody = options.trackerAppend
-    ? `${TRACKER_JS}\n${options.trackerAppend}`
-    : TRACKER_JS;
-  let trackerEtag: string | null = options.trackerAppend ? null : TRACKER_ETAG;
+  // Tracker script (<2.5 KB gzip + optional keepQueryParams config & host trackerAppend)
+  const trackerPrefix =
+    options.keepQueryParams.length > 0
+      ? `window.__pe_kq=${JSON.stringify(options.keepQueryParams)};`
+      : '';
+  const trackerBody = [trackerPrefix, TRACKER_JS, options.trackerAppend ?? '']
+    .filter(Boolean)
+    .join('\n');
+  let trackerEtag: string | null =
+    trackerPrefix || options.trackerAppend ? null : TRACKER_ETAG;
   const trackerPath = `${prefix}/pe.js`;
   const trackerTag = `<script defer src="${trackerPath}"></script>`;
 

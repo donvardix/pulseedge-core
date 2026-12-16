@@ -8,6 +8,7 @@ type PropValue = string | number | boolean;
 
 declare global {
   interface Window {
+    __pe_kq?: string[];
     pulseedge?: {
       track: (name: string, props?: Record<string, PropValue>) => void;
       identify: (userId: string, traits?: Record<string, PropValue>) => void;
@@ -57,6 +58,8 @@ declare global {
     vm: 'extended_local',
     at: { o: 1, m: 1, d: 1, c: 1 },
   };
+  const keepQuery = Array.isArray(win.__pe_kq) ? win.__pe_kq.slice().sort() : [];
+  const keepAllQuery = keepQuery.includes('*');
   let hbTimer: number | undefined;
   let lastPath = '';
   let hiddenAt = 0;
@@ -169,8 +172,31 @@ declare global {
     }
   }
 
+  function getPageKey(): string {
+    let p = loc.pathname || '/';
+    if (p.length > 1 && p.endsWith('/')) {
+      p = p.slice(0, -1);
+    }
+    if (!keepQuery.length || !loc.search) {
+      return p;
+    }
+    const sp = new URLSearchParams(loc.search);
+    const kept = new URLSearchParams();
+    const keys = keepAllQuery ? Array.from(new Set(sp.keys())).sort() : keepQuery;
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (!keepAllQuery && i > 0 && k === keys[i - 1]) continue;
+      const vals = sp.getAll(k);
+      for (let j = 0; j < vals.length; j++) {
+        kept.append(k, vals[j]);
+      }
+    }
+    const qs = kept.toString();
+    return qs ? `${p}?${qs}` : p;
+  }
+
   function trackPageview(isInitial = false): void {
-    const current = loc.pathname + loc.search;
+    const current = getPageKey();
     if (!isInitial && current === lastPath) {
       return;
     }

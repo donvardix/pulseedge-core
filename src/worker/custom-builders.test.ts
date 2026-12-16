@@ -37,6 +37,9 @@ describe('custom builders & utilities', () => {
     expect(stripPathLocale('/')).toBe('/');
     expect(stripPathLocale('/uk/about', ['en', 'ru', 'es'])).toBe('/uk/about');
     expect(stripPathLocale('/ru/about', ['en', 'ru', 'es'])).toBe('/about');
+    expect(stripPathLocale('/ru?promo=1')).toBe('/?promo=1');
+    expect(stripPathLocale('/ru/about?promo=1', ['en', 'ru', 'es'])).toBe('/about?promo=1');
+    expect(stripPathLocale('/?promo=1')).toBe('/?promo=1');
   });
 
   it('computes delta percentages safely', () => {

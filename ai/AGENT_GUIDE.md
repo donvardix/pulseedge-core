@@ -63,7 +63,7 @@ Use `d1` (raw D1 `prepare(...).bind(...).all()`) or `db` (Drizzle) inside custom
 **Custom site event bridges (`trackerAppend`):** To attach decoupled DOM/cookie triggers without extra `<script>` tags in site templates, pass `trackerAppend?: string` to `createPulseEdge(...)` in `modules/analytics/index.ts`. It is appended to `pe.js` in a single response and folded into the `ETag` hash.
 
 Once loaded, `pe.js` automatically tracks (no manual code needed):
-- **Pageviews & SPA navigation:** initial load plus `history.pushState`, `history.replaceState`, and `popstate`.
+- **Pageviews & SPA navigation:** initial load plus `history.pushState`, `history.replaceState`, and `popstate`. By default, SPA pageview deduplication compares normalized `pathname` (ignoring query-string-only filter/search changes like `?q=...` or `?utm_...`), matching server-side `path` normalization. To include specific low-cardinality query params in both pageview deduplication and stored `path`s (e.g. `/catalog?promo=1`), pass `keepQueryParams: ['promo']` to `createPulseEdge(...)`.
 - **Engagement:** `Page Visibility` heartbeats (`hb`) and `pagehide` (`leave`).
 - **Link clicks (`a[href]`):** `outbound_click` (external domains), `messenger_click` (`tg:`, `viber:`, `t.me`, `wa.me`), `file_download` (`.pdf`, `.zip`, `.csv`, `.xlsx`, `.docx`, etc.), and `contact_click` (`mailto:`, `tel:`).
 

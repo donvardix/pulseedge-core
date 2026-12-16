@@ -158,7 +158,10 @@ collectorRoutes.post('/e', async (c) => {
   }
 
   const payload = parsed.data;
-  const parsedUrl = parsePageUrl(payload.u);
+  const options = c.get('options');
+  const parsedUrl = parsePageUrl(payload.u, {
+    keepQueryParams: options.keepQueryParams,
+  });
   if (!parsedUrl) {
     return c.body(null, 204);
   }
@@ -210,7 +213,6 @@ collectorRoutes.post('/e', async (c) => {
     asn: typeof cf?.asn === 'number' ? cf.asn : null,
   });
 
-  const options = c.get('options');
   const stub = c.get('trackerDo').getByName(siteRow.id);
 
   if (antibotResult.blocked) {
