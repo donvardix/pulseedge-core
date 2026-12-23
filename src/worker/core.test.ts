@@ -345,7 +345,9 @@ describe('pulseedge-core config & router', () => {
 interface MockElementHandler {
   element?: (el: {
     getAttribute: (name: string) => string | null;
-    onEndTag: (fn: (tag: { before: (html: string, opts?: { html?: boolean }) => void }) => void) => void;
+    onEndTag: (
+      fn: (tag: { before: (html: string, opts?: { html?: boolean }) => void }) => void | Promise<void>,
+    ) => void;
   }) => void;
 }
 
@@ -377,7 +379,9 @@ function installMockHtmlRewriter(): void {
         }
         for (const { selector, handler } of this.handlers) {
           if (selector === 'head' && handler.element) {
-            const endTagCallbacks: Array<(tag: { before: (chunk: string) => void }) => void> = [];
+            const endTagCallbacks: Array<
+              (tag: { before: (chunk: string) => void }) => void | Promise<void>
+            > = [];
             const headOpenRe = /<head\b[^>]*>/gi;
             while (headOpenRe.exec(html) !== null) {
               endTagCallbacks.length = 0;
@@ -391,7 +395,7 @@ function installMockHtmlRewriter(): void {
               if (closeIdx !== -1) {
                 let inserted = '';
                 for (const cb of endTagCallbacks) {
-                  cb({
+                  await cb({
                     before: (chunk: string) => {
                       inserted += chunk;
                     },
@@ -447,12 +451,40 @@ describe('pulseedge-core trackerAppend, inject, and wrap', () => {
 
     const res1 = await pe.fetch(new Request('https://example.com/pulseedge-analytics/pe.js'), {});
     expect(res1.status).toBe(200);
+    expect(res1.headers.get('Cache-Control')).toBe('public, max-age=3600');
     const etag1 = res1.headers.get('ETag');
     expect(etag1).toBeTruthy();
     expect(etag1).not.toBe(baseEtag);
+    const version1 = etag1!.replace(/^"|"$/g, '');
     const js1 = await res1.text();
     expect(js1).toContain(bridgeCode);
     expect(js1).toContain('pulseedge');
+
+    const resVersioned = await pe.fetch(
+      new Request(`https://example.com/pulseedge-analytics/pe.js?v=${version1}`),
+      {},
+    );
+    expect(resVersioned.status).toBe(200);
+    expect(resVersioned.headers.get('Cache-Control')).toBe('public, max-age=31536000, immutable');
+    expect(resVersioned.headers.get('ETag')).toBe(etag1);
+
+    const resVersioned304 = await pe.fetch(
+      new Request(`https://example.com/pulseedge-analytics/pe.js?v=${version1}`, {
+        headers: { 'If-None-Match': etag1! },
+      }),
+      {},
+    );
+    expect(resVersioned304.status).toBe(304);
+    expect(resVersioned304.headers.get('Cache-Control')).toBe('public, max-age=31536000, immutable');
+    expect(resVersioned304.headers.get('ETag')).toBe(etag1);
+
+    const resWrongVersion = await pe.fetch(
+      new Request('https://example.com/pulseedge-analytics/pe.js?v=stalehash'),
+      {},
+    );
+    expect(resWrongVersion.status).toBe(200);
+    expect(resWrongVersion.headers.get('Cache-Control')).toBe('public, max-age=3600');
+    expect(resWrongVersion.headers.get('ETag')).toBe(etag1);
 
     const res304 = await pe.fetch(
       new Request('https://example.com/pulseedge-analytics/pe.js', {
@@ -461,6 +493,7 @@ describe('pulseedge-core trackerAppend, inject, and wrap', () => {
       {},
     );
     expect(res304.status).toBe(304);
+    expect(res304.headers.get('Cache-Control')).toBe('public, max-age=3600');
     expect(res304.headers.get('ETag')).toBe(etag1);
 
     const resStale = await pe.fetch(
@@ -669,9 +702,14 @@ describe('pulseedge-core trackerAppend, inject, and wrap', () => {
       'sid=abc; Path=/; HttpOnly',
       'theme=dark; Path=/',
     ]);
+    const trackerEtag = (
+      await pe.fetch(new Request('https://example.com/pulseedge-analytics/pe.js'), {})
+    ).headers.get('ETag')!;
+    const trackerVersion = trackerEtag.replace(/^"|"$/g, '');
+
     const html = await injectedRes.text();
     expect(html).toBe(
-      '<!doctype html><html><head><title>App</title><script defer src="/pulseedge-analytics/pe.js"></script></head><body>Hi</body></html>',
+      `<!doctype html><html><head><title>App</title><script defer src="/pulseedge-analytics/pe.js?v=${trackerVersion}"></script></head><body>Hi</body></html>`,
     );
 
     // Calling inject again on already-injected HTML must not duplicate script tag
@@ -697,7 +735,7 @@ describe('pulseedge-core trackerAppend, inject, and wrap', () => {
       .text();
     expect(multiRes.match(/\/pulseedge-analytics\/pe\.js/g)).toHaveLength(1);
 
-    // Root basePath '/' uses '/pe.js'
+    // Root basePath '/' uses '/pe.js?v=<version>'
     const rootPe = createPulseEdge({ basePath: '/' });
     const rootHtml = await rootPe
       .inject(
@@ -706,7 +744,7 @@ describe('pulseedge-core trackerAppend, inject, and wrap', () => {
         }),
       )
       .text();
-    expect(rootHtml).toContain('<script defer src="/pe.js"></script></head>');
+    expect(rootHtml).toContain(`<script defer src="/pe.js?v=${trackerVersion}"></script></head>`);
   });
 
   it('wrap routes basePath requests to fetch and injects HTML responses from handler', async () => {
@@ -730,6 +768,8 @@ describe('pulseedge-core trackerAppend, inject, and wrap', () => {
     expect(analyticsRes.status).toBe(200);
     expect(await analyticsRes.text()).toContain('window.__wrapped = 1;');
 
+    const wrappedEtag = analyticsRes.headers.get('ETag')!;
+    const wrappedVersion = wrappedEtag.replace(/^"|"$/g, '');
     const hostRes = await pe.wrap(
       new Request('https://example.com/pricing'),
       {},
@@ -738,7 +778,7 @@ describe('pulseedge-core trackerAppend, inject, and wrap', () => {
     );
     expect(handlerSpy).toHaveBeenCalledTimes(1);
     expect(await hostRes.text()).toContain(
-      '<script defer src="/pulseedge-analytics/pe.js"></script></head>',
+      `<script defer src="/pulseedge-analytics/pe.js?v=${wrappedVersion}"></script></head>`,
     );
 
     const apiRes = await pe.wrap(

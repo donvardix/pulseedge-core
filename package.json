@@ -1,6 +1,6 @@
 {
   "name": "pulseedge-core",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Stack-agnostic, privacy-first web analytics core for Cloudflare Workers, D1, and Durable Objects",
   "type": "module",
   "license": "MIT",

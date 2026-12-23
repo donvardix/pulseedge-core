@@ -153,29 +153,40 @@ export function createPulseEdge(userOptions: CreatePulseEdgeOptions = {}): Pulse
   const trackerBody = [trackerPrefix, TRACKER_JS, options.trackerAppend ?? '']
     .filter(Boolean)
     .join('\n');
-  let trackerEtag: string | null =
-    trackerPrefix || options.trackerAppend ? null : TRACKER_ETAG;
+  let trackerEtagPromise: Promise<string> | null =
+    trackerPrefix || options.trackerAppend ? null : Promise.resolve(TRACKER_ETAG);
   const trackerPath = `${prefix}/pe.js`;
-  const trackerTag = `<script defer src="${trackerPath}"></script>`;
+  const DEFAULT_TRACKER_CACHE_CONTROL = 'public, max-age=3600';
+  const IMMUTABLE_TRACKER_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 
-  async function getTrackerEtag(): Promise<string> {
-    if (!trackerEtag) {
-      trackerEtag = await computeShortEtag(trackerBody);
+  function getTrackerEtag(): Promise<string> {
+    if (!trackerEtagPromise) {
+      trackerEtagPromise = computeShortEtag(trackerBody);
     }
-    return trackerEtag;
+    return trackerEtagPromise;
+  }
+
+  function getTrackerVersion(etag: string): string {
+    return etag.replace(/^W\//, '').replace(/^"|"$/g, '');
   }
 
   app.get(trackerPath, async (c) => {
     const etag = await getTrackerEtag();
+    const version = getTrackerVersion(etag);
+    const cacheControl =
+      c.req.query('v') === version
+        ? IMMUTABLE_TRACKER_CACHE_CONTROL
+        : DEFAULT_TRACKER_CACHE_CONTROL;
+
     if (c.req.header('If-None-Match') === etag) {
       return c.body(null, 304, {
-        'Cache-Control': 'public, max-age=3600',
+        'Cache-Control': cacheControl,
         ETag: etag,
       });
     }
     return c.body(trackerBody, 200, {
       'Content-Type': 'application/javascript; charset=utf-8',
-      'Cache-Control': 'public, max-age=3600',
+      'Cache-Control': cacheControl,
       ETag: etag,
     });
   });
@@ -267,10 +278,13 @@ export function createPulseEdge(userOptions: CreatePulseEdgeOptions = {}): Pulse
       })
       .on('head', {
         element(el) {
-          el.onEndTag((endTag) => {
+          el.onEndTag(async (endTag) => {
             if (!hasTrackerScript && !injected) {
               injected = true;
-              endTag.before(trackerTag, { html: true });
+              const version = getTrackerVersion(await getTrackerEtag());
+              endTag.before(`<script defer src="${trackerPath}?v=${version}"></script>`, {
+                html: true,
+              });
             }
           });
         },
