@@ -68,5 +68,12 @@ describe('crypto helpers', () => {
     await expect(verifyVisitorHint(token, 'wrong-secret')).resolves.toBeNull();
     const tampered = `${token.slice(0, -1)}${token.endsWith('a') ? 'b' : 'a'}`;
     await expect(verifyVisitorHint(tampered, secret)).resolves.toBeNull();
+
+    // Flipping non-padding trailing bits on an HMAC signature must be rejected (canonical base64url)
+    const [body, sig] = token.split('.');
+    const b64Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const lastIdx = b64Alphabet.indexOf(sig.at(-1)!);
+    const nonCanonicalSig = `${sig.slice(0, -1)}${b64Alphabet[(lastIdx + 2) % 64]}`;
+    await expect(verifyVisitorHint(`${body}.${nonCanonicalSig}`, secret)).resolves.toBeNull();
   });
 });

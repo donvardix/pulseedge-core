@@ -24,6 +24,10 @@ function base64UrlToBytes(str: string): Uint8Array | null {
     for (let i = 0; i < binary.length; i++) {
       bytes[i] = binary.charCodeAt(i);
     }
+    // Reject non-canonical trailing padding bits (e.g. HMAC base64url signature malleability).
+    if (bytesToBase64Url(bytes) !== str) {
+      return null;
+    }
     return bytes;
   } catch {
     return null;
